@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { ANNEE_TEST, preparerEtablissement } from "../fixtures/etablissement";
-import { buildPrintHtml, numeroSemestre, type BulletinResolu } from "@/pages/admin/RelevesPage";
+import { buildPrintHtml, buildPrintHtmlLot, numeroSemestre, type BulletinResolu } from "@/pages/admin/RelevesPage";
 import { remplacerEtablissement, type EtablissementInfo } from "@/data/etablissementStore";
 import type { ReleveRecord } from "@/data/studentStore";
 
@@ -84,6 +84,21 @@ describe("relevé de notes au modèle de l'ISAE", () => {
     expect(html).not.toContain("N° REL");
   });
 
+  it("toute une classe dans un seul document : un relevé par page, dans l'ordre donné", () => {
+    const html = buildPrintHtmlLot("Relevés <IG3>", [
+      { entry: releve, resolved: resolu() },
+      { entry: { ...releve, id: "rel-2", etudiantId: "et-ousmane", matricule: "2026-LPIG-0002" } as ReleveRecord,
+        resolved: resolu({ etudiant: { prenom: "Ousmane", nom: "DIALLO", annee: "2025-2026" } as BulletinResolu["etudiant"] }) },
+    ]);
+    expect(html.match(/<!DOCTYPE html>/g)).toHaveLength(1);
+    expect(html.match(/<section class="releve">/g)).toHaveLength(2);
+    expect(html).toContain(".releve + .releve { break-before: page; page-break-before: always; }");
+    expect(html).toContain("<title>Relevés &lt;IG3&gt;</title>");
+    expect(html.indexOf("2026-LPIG-0001 - AWA SECK")).toBeLessThan(html.indexOf("2026-LPIG-0002 - OUSMANE DIALLO"));
+    // Un relevé seul garde la même page.
+    expect(buildPrintHtml(releve, resolu()).match(/<section class="releve">/g)).toHaveLength(1);
+  });
+
   it("tout est échappé", () => {
     const html = buildPrintHtml({ ...releve, classe: "<i>IG3</i>" } as ReleveRecord,
       resolu({ etudiant: { prenom: "<b>Awa</b>", nom: "SECK", annee: "2025-2026" } as BulletinResolu["etudiant"], specialite: "<script>" }));
@@ -123,5 +138,53 @@ describe("relevé calculé : crédits cumulés et moyennes de fin d'année", () 
     const inscription = e.S.getInscriptionsByEtudiant(awa.id).find((i) => i.annee === ANNEE_TEST)!;
     inscription.specialite = "Génie logiciel";
     expect(resolveBulletin(releveDe("S6"), e.S.getEtudiants())!.specialite).toBe("Génie logiciel");
+  });
+});
+
+describe("relevé d'une année passée", () => {
+  /** Awa a fait sa L3 (S5 noté 12, jury clôturé) ; un an plus tard elle est dans une autre classe. */
+  async function awaUnAnPlusTard() {
+    const e = await preparerEtablissement();
+    const awa = e.inscrire("Awa", "SECK");
+    for (const u of e.uesDu("S5")) for (const ec of e.ecsDe(u.id)) e.noter(awa.id, ec.id, "examen", 12, 100);
+    const D = await import("@/data/deliberationStore");
+    const Rv = await import("@/data/reglesValidationStore");
+    const sem = e.semestreDe("S5");
+    const d = D.chargerDeliberation({ filiereId: e.classe.filiereId, filiere: e.classe.filiere, annee: ANNEE_TEST, niveauAlias: "L3", niveauLabel: "Licence 3", classeId: e.classe.id, classe: e.classe.nom, semestreId: sem.id, semestreAlias: "S5", semestreLabel: "Semestre 5 (S5)", etudiants: [{ id: awa.id, prenom: "Awa", nom: "SECK", matricule: awa.matricule }], regle: Rv.getRegleValidation(e.classe.filiereId, "semestre")!, effectuePar: "Test" });
+    D.cloturerDeliberation(d.id);
+    const releve = e.S.getReleves().find((r) => r.etudiantId === awa.id && r.semestre.includes("(S5)"))!;
+    const autreClasse = e.St.getClasses().find((c) => c.id !== e.classe.id)!;
+    const plusTard = { ...e.S.getEtudiants().find((x) => x.id === awa.id)!, annee: "2026-2027", classeId: autreClasse.id, classe: autreClasse.nom, niveau: autreClasse.niveau };
+    return { e, awa, d, releve, autreClasse, plusTard };
+  }
+
+  it("se calcule dans la classe et au niveau de cette année-là, avec son jury et son rang", async () => {
+    const { e, d, releve, autreClasse, plusTard } = await awaUnAnPlusTard();
+    const { resolveBulletin, placeDuReleve } = await import("@/pages/admin/RelevesPage");
+    expect(releve.annee).toBe(ANNEE_TEST);
+    expect(placeDuReleve(releve, plusTard)).toEqual({ classeId: e.classe.id, niveau: "L3" });
+    const r = resolveBulletin(releve, [plusTard])!;
+    expect(r).toBeDefined();
+    expect(r.moyenne).toBeCloseTo(12, 9);
+    expect(r.niveauLabel).toBe("Licence 3");
+    expect(r.decision).toBe(d.lignes[0].decisionFinale);
+    expect(r.rang).toBe(1);
+    expect(r.totalClasse).toBe(1);
+    // Pour l'impression, le rang n'est pas calculé.
+    const sansRang = resolveBulletin(releve, [plusTard], { sansRang: true })!;
+    expect(sansRang.rang).toBeUndefined();
+    expect(sansRang.moyenne).toBeCloseTo(12, 9);
+    // L'année en cours, ou une année sans inscription : la classe actuelle.
+    expect(placeDuReleve({ ...releve, annee: "2026-2027" }, plusTard)).toEqual({ classeId: autreClasse.id, niveau: autreClasse.niveau });
+    expect(placeDuReleve({ ...releve, annee: "2019-2020" }, plusTard)).toEqual({ classeId: autreClasse.id, niveau: autreClasse.niveau });
+  });
+
+  it("deux inscriptions la même année : celle de la classe du relevé", async () => {
+    const { e, awa, releve, autreClasse, plusTard } = await awaUnAnPlusTard();
+    const { placeDuReleve } = await import("@/pages/admin/RelevesPage");
+    const premiere = e.S.getInscriptionsByEtudiant(awa.id).find((i) => i.annee === ANNEE_TEST)!;
+    e.S.remplacerInscriptions([...e.S.getInscriptions(), { ...premiere, id: "insc-correction", classeId: autreClasse.id, classe: autreClasse.nom, niveau: autreClasse.niveau }]);
+    expect(placeDuReleve(releve, plusTard)).toEqual({ classeId: e.classe.id, niveau: "L3" });
+    expect(placeDuReleve({ ...releve, classe: autreClasse.nom }, plusTard)).toEqual({ classeId: autreClasse.id, niveau: autreClasse.niveau });
   });
 });

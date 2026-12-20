@@ -13,6 +13,8 @@ vi.mock("@/data/bulletinEngine", async (original) => {
         { annee: "2023-2024", niveau: "L1", creditsObtenus: 60, creditsTotal: 60 },
         { annee: "2024-2025", niveau: "L2", creditsObtenus: 54, creditsTotal: 60 },
         { annee: "2025-2026", niveau: "L3", creditsObtenus: 999, creditsTotal: 999 },
+        // Une année postérieure au relevé (cas d'un relevé imprimé plus tard) ne compte pas.
+        { annee: "2026-2027", niveau: "M1", creditsObtenus: 500, creditsTotal: 500 },
       ],
     })),
   };
