@@ -1,13 +1,16 @@
 // Fonction serveur « comptes » : actions d'un compte connecté qui touchent aux identités Supabase.
 //   creer                : l'administration crée un compte (administration, professeur, étudiant) ;
 //   changer_mot_de_passe : le titulaire change son mot de passe (obligatoire après un mot de passe
-//                          initial, ou volontaire avec l'ancien).
+//                          initial, ou volontaire avec l'ancien) ;
+//   supprimer_fiches     : l'administration (accès complet) supprime des fiches étudiant ou
+//                          enseignant créées par erreur, sans historique, et leur compte.
 // La session est vérifiée ici (verify_jwt = false) ; les droits, par les fonctions de la base.
 import {
   ENTETES_CORS, adresseTechnique, clientPublic, clientServeur, lireCorps, messageBase, motifMotDePasse,
   refuser, repondre, texte,
 } from "../_shared/commun.ts";
 import type { SupabaseClient, User } from "npm:@supabase/supabase-js@2.118.0";
+import { supprimerFiches } from "./suppression.ts";
 
 const INDISPONIBLE = "Action impossible pour le moment. Réessayez dans quelques instants.";
 
@@ -105,6 +108,7 @@ Deno.serve(async (req) => {
     switch (corps.action) {
       case "creer": return await creer(serveur, data.user, corps);
       case "changer_mot_de_passe": return await changerMotDePasse(serveur, data.user, jeton, corps);
+      case "supprimer_fiches": return await supprimerFiches(serveur, data.user, corps);
       default: return refuser(400, "Action inconnue.");
     }
   } catch (erreur) {

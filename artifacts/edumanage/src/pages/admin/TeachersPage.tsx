@@ -1,6 +1,6 @@
 import { useState, useMemo, useRef } from "react";
 import { useLocation } from "wouter";
-import { Plus, Eye, Pencil, Users, X, Download, Upload, FileSpreadsheet } from "lucide-react";
+import { Plus, Eye, Pencil, Users, X, Download, Upload, FileSpreadsheet, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/admin/PageHeader";
 import { KPICard } from "@/components/admin/KPICard";
@@ -11,6 +11,7 @@ import type { TeacherRecord } from "@/data/teacherStore";
 import { downloadTeacherTemplate, parseTeacherExcel, importTeacherRows, exportTeachersToExcel } from "@/lib/teacherImportExport";
 import { useAuth } from "@/contexts/AuthContext";
 import { formatCFA } from "@/lib/utils";
+import { SuppressionFichesModal, type FicheASupprimer } from "@/components/admin/SuppressionFichesModal";
 
 type Enseignant = TeacherRecord;
 
@@ -40,6 +41,9 @@ export default function TeachersPage() {
   const [heuresMin, setHeuresMin] = useState("");
   const [heuresMax, setHeuresMax] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  // Suppression des fiches créées par erreur : comptes à accès complet seulement.
+  const accesComplet = currentUser?.role === "admin" && !currentUser.roleId;
+  const [aSupprimer, setASupprimer] = useState<FicheASupprimer[] | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
 
   const enseignants = useTeachers();
@@ -220,15 +224,36 @@ export default function TeachersPage() {
         selectedIds={selectedIds}
         onSelectionChange={setSelectedIds}
         renderBulkActions={(ids) => (
-          <button
-            onClick={() => exportTeachersToExcel(enseignants.filter((e) => ids.includes(e.id)))}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border text-xs font-medium hover:bg-muted transition-colors"
-            data-testid="bulk-export-teachers"
-          >
-            <Download size={12} /> Exporter la sélection
-          </button>
+          <>
+            <button
+              onClick={() => exportTeachersToExcel(enseignants.filter((e) => ids.includes(e.id)))}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border text-xs font-medium hover:bg-muted transition-colors"
+              data-testid="bulk-export-teachers"
+            >
+              <Download size={12} /> Exporter la sélection
+            </button>
+            {accesComplet && (
+              <button
+                onClick={() => setASupprimer(enseignants.filter((e) => ids.includes(e.id)).map((e) => ({ id: e.id, nom: `${e.prenom} ${e.nom}`, detail: e.matricule })))}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-300 bg-red-50 text-red-700 text-xs font-semibold hover:bg-red-100 transition-colors dark:bg-red-950/40"
+                data-testid="bulk-delete-teachers"
+              >
+                <Trash2 size={12} /> Supprimer la sélection
+              </button>
+            )}
+          </>
         )}
       />
+
+      {aSupprimer && currentUser && (
+        <SuppressionFichesModal
+          type="enseignant"
+          fiches={aSupprimer}
+          acteurId={currentUser.id}
+          onClose={() => setASupprimer(null)}
+          onTermine={(supprimes) => setSelectedIds((avant) => new Set([...avant].filter((id) => !supprimes.includes(id))))}
+        />
+      )}
     </div>
   );
 }
