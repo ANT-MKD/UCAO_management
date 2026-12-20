@@ -12,7 +12,7 @@ import {
   computeBulletin, computeCreditsCumulesParcours, computeMoyenneAnnuelle, computeMoyenneProgramme, libelleResultatUe, type UeMoyenne,
 } from "@/data/bulletinEngine";
 import { getUes } from "@/data/curriculumStore";
-import { getInscriptionsByEtudiant } from "@/data/studentStore";
+import { getInscriptions, getInscriptionsByEtudiant } from "@/data/studentStore";
 import { resoudreMention } from "@/data/mentionsStore";
 import { useMentions } from "@/hooks/useMentionsStore";
 import { useScolariteConfigs } from "@/hooks/useScolariteConfigStore";
@@ -78,26 +78,48 @@ const APPRECIATION_PAR_DECISION: Record<DecisionJury, string> = {
 /** Résout un ReleveRecord (qui ne stocke qu'un nom de filière et de classe, pas leurs id) vers
  * le vrai bulletin de l'étudiant via le même moteur que Bulletin étudiants — remplace UE_LINES
  * et MOYENNES_PROMO, entièrement fabriqués et identiques pour n'importe quel étudiant. */
-export function resolveBulletin(entry: ReleverEntry, etudiants: EtudiantRecord[]): BulletinResolu | undefined {
+/** Classe et niveau de l'étudiant l'année du relevé. L'année en cours : sa classe actuelle. Une
+ * année passée : son inscription de cette année (celle de la classe du relevé s'il en a eu deux),
+ * sinon, à défaut d'historique, sa classe actuelle. */
+export function placeDuReleve(entry: ReleverEntry, etudiant: EtudiantRecord): { classeId: string; niveau: string } {
+  const actuelle = { classeId: etudiant.classeId, niveau: etudiant.niveau };
+  if (!entry.annee || entry.annee === etudiant.annee) return actuelle;
+  const inscriptions = getInscriptionsByEtudiant(etudiant.id).filter((i) => i.annee === entry.annee);
+  const inscription = inscriptions.find((i) => i.classe === entry.classe) ?? inscriptions.at(-1);
+  return inscription ? { classeId: inscription.classeId, niveau: inscription.niveau } : actuelle;
+}
+
+/** `sansRang` : le rang (portail étudiant) n'est pas calculé — l'impression n'en a pas besoin, et
+ * le calculer pour chaque étudiant d'une classe imprimée en lot recalculerait toute la classe. */
+export function resolveBulletin(entry: ReleverEntry, etudiants: EtudiantRecord[], options: { sansRang?: boolean } = {}): BulletinResolu | undefined {
   const etudiant = etudiants.find((e) => e.id === entry.etudiantId);
   if (!etudiant) return undefined;
   const filiereObj = FILIERES.find((f) => f.code === entry.filiere) ?? FILIERES.find((f) => f.id === etudiant.filiereId);
+  // Un relevé d'une année passée se calcule dans la classe et au niveau de CETTE année : avec ceux
+  // d'aujourd'hui, ses matières, ses notes et son jury ne seraient pas retrouvés.
+  const anneeReleve = entry.annee ?? etudiant.annee;
+  const { classeId, niveau } = placeDuReleve(entry, etudiant);
   // Le libellé « Semestre 5 (S5) » existe dans chaque filière : on prend celui de la filière et
   // du niveau de l'étudiant, sinon la délibération (cherchée par id de semestre) n'est pas trouvée.
   const memeLibelle = (s: (typeof SEMESTRES)[number]) => `${s.nom} (${s.alias})` === entry.semestre;
   const semestreObj = filiereObj
-    ? SEMESTRES.find((s) => memeLibelle(s) && s.filiere === filiereObj.code && s.niveau === etudiant.niveau)
+    ? SEMESTRES.find((s) => memeLibelle(s) && s.filiere === filiereObj.code && s.niveau === niveau)
       ?? SEMESTRES.find((s) => memeLibelle(s) && s.filiere === filiereObj.code)
     : undefined;
   if (!filiereObj || !semestreObj) return undefined;
 
-  const bulletin = computeBulletin(etudiant.id, etudiant.classeId, filiereObj.id, etudiant.niveau, semestreObj.alias);
+  const bulletin = computeBulletin(etudiant.id, classeId, filiereObj.id, niveau, semestreObj.alias);
   if (bulletin.moyenneSession === undefined) return undefined;
 
-  // Rang réel au sein de la classe actuelle de l'étudiant, sur la même session.
-  const roster = etudiants.filter((e) => e.classeId === etudiant.classeId);
-  const moyennesClasse = roster
-    .map((e) => ({ id: e.id, moy: computeBulletin(e.id, etudiant.classeId, filiereObj.id, etudiant.niveau, semestreObj.alias).moyenneSession }))
+  // Rang réel au sein de la classe de l'année du relevé, sur la même session.
+  const camarades = anneeReleve === etudiant.annee
+    ? etudiants.filter((e) => e.classeId === classeId)
+    : (() => {
+        const ids = new Set(getInscriptions().filter((i) => i.annee === anneeReleve && i.classeId === classeId).map((i) => i.etudiantId));
+        return etudiants.filter((e) => ids.has(e.id));
+      })();
+  const moyennesClasse = options.sansRang ? [] : camarades
+    .map((e) => ({ id: e.id, moy: computeBulletin(e.id, classeId, filiereObj.id, niveau, semestreObj.alias).moyenneSession }))
     .filter((r): r is { id: string; moy: number } => r.moy !== undefined)
     .sort((a, b) => b.moy - a.moy);
   const rangIndex = moyennesClasse.findIndex((r) => r.id === etudiant.id);
@@ -106,11 +128,11 @@ export function resolveBulletin(entry: ReleverEntry, etudiants: EtudiantRecord[]
   // effectivement tenue pour cette classe/semestre, y compris une correction manuelle du jury.
   // Seule une délibération clôturée fait foi : tant que le jury siège (ou a rouvert la session),
   // ses décisions sont provisoires et ne paraissent ni sur le bulletin ni sur le portail étudiant.
-  const deliberation = getDeliberationForClasseSemestre(etudiant.classeId, semestreObj.id);
+  const deliberation = getDeliberationForClasseSemestre(classeId, semestreObj.id);
   const juryEnCours = !!deliberation && deliberation.statut !== "cloturee";
   const ligne = juryEnCours ? undefined : deliberation?.lignes.find((l) => l.etudiantId === etudiant.id);
   const decision = ligne?.decisionFinale;
-  const niveauObj = NIVEAUX.find((n) => n.filiereId === filiereObj.id && n.alias === etudiant.niveau);
+  const niveauObj = NIVEAUX.find((n) => n.filiereId === filiereObj.id && n.alias === niveau);
 
   // Bas du relevé : crédits cumulés jusqu'à ce semestre (années précédentes + semestres de
   // l'année jusqu'à celui-ci), moyenne annuelle au dernier semestre de l'année, moyenne
@@ -120,16 +142,16 @@ export function resolveBulletin(entry: ReleverEntry, etudiants: EtudiantRecord[]
   const finDAnnee = semestresNiveau.every((s) => (numeroSemestre(s.alias) ?? 0) <= numero);
   const finDeCycle = SEMESTRES.filter((s) => s.filiere === filiereObj.code).every((s) => (numeroSemestre(s.alias) ?? 0) <= numero);
   const creditsAnterieurs = computeCreditsCumulesParcours(etudiant.id, filiereObj.id).detail
-    .filter((d) => d.niveau !== etudiant.niveau)
+    .filter((d) => d.niveau !== niveau && d.annee < anneeReleve)
     .reduce((t, d) => t + d.creditsObtenus, 0);
   const creditsAnnee = semestresNiveau
     .filter((s) => (numeroSemestre(s.alias) ?? 0) <= numero)
     .reduce((t, s) => t + (s.id === semestreObj.id
       ? bulletin.creditsObtenus
-      : computeBulletin(etudiant.id, etudiant.classeId, filiereObj.id, etudiant.niveau, s.alias).creditsObtenus), 0);
+      : computeBulletin(etudiant.id, classeId, filiereObj.id, niveau, s.alias).creditsObtenus), 0);
   const recapitulatif = {
     cumulCredits: creditsAnterieurs + creditsAnnee,
-    ...(finDAnnee ? { moyenneAnnuelle: computeMoyenneAnnuelle(etudiant.id, etudiant.classeId, filiereObj.id, etudiant.niveau).moyenne } : {}),
+    ...(finDAnnee ? { moyenneAnnuelle: computeMoyenneAnnuelle(etudiant.id, classeId, filiereObj.id, niveau).moyenne } : {}),
     ...(finDeCycle ? { moyenneProgramme: computeMoyenneProgramme(etudiant.id, filiereObj.id).moyenne } : {}),
   };
   const uesReferentiel = getUes();
@@ -137,7 +159,6 @@ export function resolveBulletin(entry: ReleverEntry, etudiants: EtudiantRecord[]
     const ref = uesReferentiel.find((r) => r.id === u.id);
     return [u.id, !ref || ref.obligatoire ? "Obligatoire" : (ref.type?.trim() || "Optionnelle")];
   }));
-  const anneeReleve = entry.annee ?? etudiant.annee;
   const specialite = getInscriptionsByEtudiant(etudiant.id).find((i) => i.annee === anneeReleve)?.specialite?.trim() || undefined;
 
   return {
@@ -156,7 +177,7 @@ export function resolveBulletin(entry: ReleverEntry, etudiants: EtudiantRecord[]
     decisionLabel: decision ? DECISION_LABELS[decision] : juryEnCours ? "Délibération en cours" : "Non délibéré",
     appreciation: decision ? APPRECIATION_PAR_DECISION[decision] : "En attente de délibération",
     filiereNomComplet: filiereObj.nom,
-    niveauLabel: niveauObj?.nom ?? etudiant.niveau,
+    niveauLabel: niveauObj?.nom ?? niveau,
     specialite,
     naturesUe,
     recapitulatif,
@@ -180,17 +201,59 @@ function dateCourte(iso: string | undefined): string {
 
 const majuscules = (texte: string) => texte.toLocaleUpperCase("fr-FR");
 
-/** Relevé de notes d'un semestre, disposé comme le relevé officiel de l'ISAE : en-tête de
- * l'établissement, titre encadré, identité, tableau Matières / Moyenne / Crédits puis Résultats,
- * Appréciation du jury et cadre du Directeur, crédits cumulés et moyennes annuelle et programme,
- * « Fait à », place du cachet, pied de page. Seul gabarit : aperçu et impression sont identiques. */
-export function buildPrintHtml(entry: ReleverEntry, resolved: BulletinResolu | undefined) {
-  if (!resolved) {
-    return `<!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8"/><title>Relevé indisponible</title></head>
-      <body style="font-family:sans-serif;padding:40px;text-align:center;color:#6b7280;">
-        <p>Bulletin indisponible pour ${echapperHtml(entry.etudiant)} — notes insuffisantes pour cette session.</p>
-      </body></html>`;
+/** Feuille de style du relevé : une page A4 par relevé, même quand plusieurs se suivent. */
+function stylesReleve(): string {
+  return `
+  @page { size: A4; margin: 10mm 13mm; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: Arial, Helvetica, sans-serif; font-size: 11px; color: #111827; background: #fff; }
+  .edm-entete, .edm-entete * { font-family: Arial, Helvetica, sans-serif !important; }
+  .edm-entete[style*="border:"] { border: 2px solid #1f2937 !important; border-radius: 12px !important; }
+  .cadre-defaut { border: 2px solid #1f2937; border-radius: 12px; padding: 10px 16px; display: flex; align-items: center; gap: 14px; margin-bottom: 20px; }
+  .cadre-defaut .texte { flex: 1; text-align: center; }
+  .cadre-defaut .nom { font-size: 14px; font-weight: 700; text-transform: uppercase; }
+  .cadre-defaut .adresse { font-size: 11px; margin-top: 2px; }
+  .titre { width: 50%; margin: 4px auto 12px; border: 2px solid #1f2937; border-radius: 10px; padding: 6px 10px; text-align: center; font-size: 15px; font-weight: 700; }
+  .identite { display: grid; grid-template-columns: 160px 1fr; row-gap: 3px; column-gap: 8px; font-size: 11.5px; margin: 0 0 6px 4px; }
+  .identite .lib { text-transform: uppercase; }
+  .identite .val { font-weight: 700; }
+  .identite .val.petit { font-size: 10.5px; }
+  .identite .saut { margin-top: 10px; }
+  .intro { font-size: 12.5px; margin: 6px 0 6px 4px; }
+  table.notes { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  table.notes th { background: ${RELEVE_PRUNE}; color: #fff; font-size: 10px; font-weight: 700; padding: 5px 6px; border: 1px solid ${RELEVE_PRUNE}; }
+  table.notes th.mat { text-align: left; }
+  table.notes td { border: 1px solid #4b5563; padding: 3px 6px; font-size: 10.5px; height: 20px; }
+  table.notes td.esp, table.notes th.esp { border: none; background: none; padding: 0; }
+  table.notes td.c { text-align: center; }
+  table.notes td.b { font-weight: 700; }
+  table.notes td.res { text-align: center; font-weight: 700; font-size: 9.5px; }
+  table.notes tr.ue td:not(.esp) { background: ${RELEVE_BLEU}; height: 17px; padding-top: 1px; padding-bottom: 1px; }
+  table.notes tr.ue td.mat { font-weight: 700; font-size: 10px; }
+  table.notes tr.moyenne td.mat { text-align: right; font-weight: 700; font-size: 11px; }
+  table.notes tr.moyenne td.c { font-weight: 700; font-size: 11px; }
+  table.notes td.vide { border: none; }
+  table.notes tr.blanc td { border: none; height: 8px; padding: 0; }
+  table.notes tr.bandeau th { text-align: center; font-size: 10px; }
+  table.notes th.qualite { text-transform: uppercase; }
+  table.notes td.appreciation { text-align: center; font-size: 14px; height: 36px; }
+  table.notes td.directeur { text-align: center; height: 36px; }
+  table.notes tr.bas td { border: none; padding: 0; vertical-align: top; }
+  table.recap { border-collapse: collapse; width: 72%; margin-top: 1px; }
+  table.notes tr.bas table.recap td { border: 1px solid #4b5563; padding: 2px 5px; font-size: 10px; font-weight: 700; height: auto; }
+  table.notes tr.bas table.recap td + td { text-align: center; }
+  .fait { text-align: center; font-size: 11.5px; padding-top: 10px; }
+  .cachet { height: 64px; }
+  .pied { margin: 10px auto 0; width: 62%; border-top: 2px solid ${RELEVE_PRUNE}; padding-top: 6px; text-align: center; font-size: 9.5px; line-height: 1.45; }
+  @media print {
+    body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   }
+  .releve + .releve { break-before: page; page-break-before: always; }
+`;
+}
+
+/** Un relevé, sans l'enveloppe du document : le corps d'une page. */
+function corpsReleve(entry: ReleverEntry, resolved: BulletinResolu): string {
   const { moyenne: moy, creditsObtenus, creditsTotal, etudiant } = resolved;
   // Année réelle DE CE SEMESTRE (pas l'année actuelle de l'étudiant, qui avance à chaque passage
   // de niveau) — repli sur l'année actuelle pour les relevés créés avant l'ajout du champ.
@@ -245,59 +308,7 @@ export function buildPrintHtml(entry: ReleverEntry, resolved: BulletinResolu | u
       ]
     : [];
 
-  return `<!DOCTYPE html>
-<html lang="fr">
-<head>
-<meta charset="UTF-8"/>
-<title>Relevé de notes — ${echapperHtml(entry.etudiant)}</title>
-<style>
-  @page { size: A4; margin: 10mm 13mm; }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { font-family: Arial, Helvetica, sans-serif; font-size: 11px; color: #111827; background: #fff; }
-  .edm-entete, .edm-entete * { font-family: Arial, Helvetica, sans-serif !important; }
-  .edm-entete[style*="border:"] { border: 2px solid #1f2937 !important; border-radius: 12px !important; }
-  .cadre-defaut { border: 2px solid #1f2937; border-radius: 12px; padding: 10px 16px; display: flex; align-items: center; gap: 14px; margin-bottom: 20px; }
-  .cadre-defaut .texte { flex: 1; text-align: center; }
-  .cadre-defaut .nom { font-size: 14px; font-weight: 700; text-transform: uppercase; }
-  .cadre-defaut .adresse { font-size: 11px; margin-top: 2px; }
-  .titre { width: 50%; margin: 4px auto 12px; border: 2px solid #1f2937; border-radius: 10px; padding: 6px 10px; text-align: center; font-size: 15px; font-weight: 700; }
-  .identite { display: grid; grid-template-columns: 160px 1fr; row-gap: 3px; column-gap: 8px; font-size: 11.5px; margin: 0 0 6px 4px; }
-  .identite .lib { text-transform: uppercase; }
-  .identite .val { font-weight: 700; }
-  .identite .val.petit { font-size: 10.5px; }
-  .identite .saut { margin-top: 10px; }
-  .intro { font-size: 12.5px; margin: 6px 0 6px 4px; }
-  table.notes { width: 100%; border-collapse: collapse; table-layout: fixed; }
-  table.notes th { background: ${RELEVE_PRUNE}; color: #fff; font-size: 10px; font-weight: 700; padding: 5px 6px; border: 1px solid ${RELEVE_PRUNE}; }
-  table.notes th.mat { text-align: left; }
-  table.notes td { border: 1px solid #4b5563; padding: 3px 6px; font-size: 10.5px; height: 20px; }
-  table.notes td.esp, table.notes th.esp { border: none; background: none; padding: 0; }
-  table.notes td.c { text-align: center; }
-  table.notes td.b { font-weight: 700; }
-  table.notes td.res { text-align: center; font-weight: 700; font-size: 9.5px; }
-  table.notes tr.ue td:not(.esp) { background: ${RELEVE_BLEU}; height: 17px; padding-top: 1px; padding-bottom: 1px; }
-  table.notes tr.ue td.mat { font-weight: 700; font-size: 10px; }
-  table.notes tr.moyenne td.mat { text-align: right; font-weight: 700; font-size: 11px; }
-  table.notes tr.moyenne td.c { font-weight: 700; font-size: 11px; }
-  table.notes td.vide { border: none; }
-  table.notes tr.blanc td { border: none; height: 8px; padding: 0; }
-  table.notes tr.bandeau th { text-align: center; font-size: 10px; }
-  table.notes th.qualite { text-transform: uppercase; }
-  table.notes td.appreciation { text-align: center; font-size: 14px; height: 36px; }
-  table.notes td.directeur { text-align: center; height: 36px; }
-  table.notes tr.bas td { border: none; padding: 0; vertical-align: top; }
-  table.recap { border-collapse: collapse; width: 72%; margin-top: 1px; }
-  table.notes tr.bas table.recap td { border: 1px solid #4b5563; padding: 2px 5px; font-size: 10px; font-weight: 700; height: auto; }
-  table.notes tr.bas table.recap td + td { text-align: center; }
-  .fait { text-align: center; font-size: 11.5px; padding-top: 10px; }
-  .cachet { height: 64px; }
-  .pied { margin: 10px auto 0; width: 62%; border-top: 2px solid ${RELEVE_PRUNE}; padding-top: 6px; text-align: center; font-size: 9.5px; line-height: 1.45; }
-  @media print {
-    body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  }
-</style>
-</head>
-<body>
+  return `<section class="releve">
   ${enteteOfficiel ?? `<div class="cadre-defaut">
     ${etab.logoDataUrl ? `<img src="${echapperHtml(etab.logoDataUrl)}" alt="" style="height:64px;max-width:110px;object-fit:contain" />` : ""}
     <div class="texte"><div class="nom">${echapperHtml(etab.nom)}</div>${etab.adresse ? `<div class="adresse">${echapperHtml(etab.adresse)}</div>` : ""}</div>
@@ -345,8 +356,41 @@ export function buildPrintHtml(entry: ReleverEntry, resolved: BulletinResolu | u
   </table>
 
   ${piedAffiche.length > 0 ? `<div class="pied">${piedAffiche.map((l) => `<div>${echapperHtml(l)}</div>`).join("")}</div>` : ""}
+</section>`;
+}
+
+/** Document imprimable : un ou plusieurs relevés, chacun sur sa page. */
+function documentReleves(titre: string, corps: string[]): string {
+  return `<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8"/>
+<title>${echapperHtml(titre)}</title>
+<style>${stylesReleve()}</style>
+</head>
+<body>
+${corps.join("\n")}
 </body>
 </html>`;
+}
+
+/** Relevé de notes d'un semestre, disposé comme le relevé officiel de l'ISAE : en-tête de
+ * l'établissement, titre encadré, identité, tableau Matières / Moyenne / Crédits puis Résultats,
+ * Appréciation du jury et cadre du Directeur, crédits cumulés et moyennes annuelle et programme,
+ * « Fait à », place du cachet, pied de page. Seul gabarit : aperçu et impression sont identiques. */
+export function buildPrintHtml(entry: ReleverEntry, resolved: BulletinResolu | undefined) {
+  if (!resolved) {
+    return `<!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8"/><title>Relevé indisponible</title></head>
+      <body style="font-family:sans-serif;padding:40px;text-align:center;color:#6b7280;">
+        <p>Bulletin indisponible pour ${echapperHtml(entry.etudiant)} — notes insuffisantes pour cette session.</p>
+      </body></html>`;
+  }
+  return documentReleves(`Relevé de notes — ${entry.etudiant}`, [corpsReleve(entry, resolved)]);
+}
+
+/** Relevés de toute une classe en un seul document, un par page, dans l'ordre donné. */
+export function buildPrintHtmlLot(titre: string, releves: { entry: ReleverEntry; resolved: BulletinResolu }[]): string {
+  return documentReleves(titre, releves.map((r) => corpsReleve(r.entry, r.resolved)));
 }
 
 function printReleve(entry: ReleverEntry, resolved: BulletinResolu | undefined, pourEtudiant = false) {
@@ -756,6 +800,42 @@ function ConsultationGeneration({ generationId }: { generationId: string }) {
     else toast.error("Bulletin indisponible pour cet étudiant — notes insuffisantes pour cette session.");
   };
 
+  const nbGeneres = generation.etudiantsConcernes.filter((e) => e.statut === "succes").length;
+
+  /** Tous les relevés générés de la classe dans un seul document, un par page, par ordre
+   * alphabétique. Un étudiant dont un motif de blocage interdit l'impression est écarté. */
+  const imprimerClasse = () => {
+    const lot: { entry: ReleveRecord; resolved: BulletinResolu }[] = [];
+    let bloques = 0;
+    let indisponibles = 0;
+    for (const e of generation.etudiantsConcernes) {
+      if (e.statut !== "succes") continue;
+      const releve = e.releveId ? releves.find((r) => r.id === e.releveId) : undefined;
+      if (releve && estActionInterdite(e.etudiantId, "impression_bulletin")) { bloques++; continue; }
+      const resolved = releve ? resolveBulletin(releve, etudiants, { sansRang: true }) : undefined;
+      if (!releve || !resolved) { indisponibles++; continue; }
+      lot.push({ entry: releve, resolved });
+    }
+    const ecartes = [
+      bloques > 0 ? `${bloques} bloqué(s) par un motif de blocage` : "",
+      indisponibles > 0 ? `${indisponibles} indisponible(s)` : "",
+    ].filter(Boolean).join(", ");
+    if (lot.length === 0) {
+      toast.error(`Aucun relevé à imprimer${ecartes ? ` : ${ecartes}` : ""}.`);
+      return;
+    }
+    lot.sort((a, b) => `${a.resolved.etudiant.nom} ${a.resolved.etudiant.prenom}`.localeCompare(`${b.resolved.etudiant.nom} ${b.resolved.etudiant.prenom}`, "fr"));
+    const win = window.open("", "_blank", "width=900,height=1100");
+    if (!win) {
+      toast.error("Le navigateur a bloqué la fenêtre d'impression : autorisez les fenêtres pour ce site.");
+      return;
+    }
+    win.document.write(buildPrintHtmlLot(`Relevés de notes — ${generation.classe} — ${generation.semestre}`, lot));
+    win.document.close();
+    win.print();
+    toast.success(`${lot.length} relevé(s) à imprimer${ecartes ? ` ; écartés : ${ecartes}` : ""}.`);
+  };
+
   return (
     <div className="space-y-5">
       <div className="bg-card border border-border rounded-2xl p-6" style={{ boxShadow: "var(--shadow-sm)" }}>
@@ -764,9 +844,16 @@ function ConsultationGeneration({ generationId }: { generationId: string }) {
             <h3 className="text-base font-bold text-foreground">Consultation génération bulletin</h3>
             <p className="text-sm text-muted-foreground mt-1">Numéro : <span className="font-mono font-semibold text-foreground">{generation.numero}</span> — Effectuée le {formatDate(generation.effectueLe.slice(0, 10))} par {generation.effectuePar}</p>
           </div>
-          <Badge tone={generation.statut === "succes" ? "emerald" : generation.statut === "echec" ? "red" : "amber"}>
-            {generation.statut === "succes" ? "Succès" : generation.statut === "echec" ? "Échec" : "Partiel"}
-          </Badge>
+          <div className="flex items-center gap-3 flex-wrap">
+            <Badge tone={generation.statut === "succes" ? "emerald" : generation.statut === "echec" ? "red" : "amber"}>
+              {generation.statut === "succes" ? "Succès" : generation.statut === "echec" ? "Échec" : "Partiel"}
+            </Badge>
+            <button onClick={imprimerClasse} disabled={nbGeneres === 0}
+              className="flex items-center gap-1.5 px-4 py-2 bg-primary text-white rounded-xl text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-40"
+              data-testid="generation-imprimer-classe">
+              <Printer size={14} /> Imprimer les relevés de la classe ({nbGeneres})
+            </button>
+          </div>
         </div>
         <div className="grid sm:grid-cols-2 gap-3 mt-4 text-sm">
           <p className="text-muted-foreground">Filière : <span className="font-semibold text-foreground">{generation.filiere}</span> | {generation.niveauLabel} | {generation.annee}</p>

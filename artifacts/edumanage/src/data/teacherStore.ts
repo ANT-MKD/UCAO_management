@@ -107,6 +107,15 @@ export function fusionnerDossiersEnseignants(dossiers: TeacherRecord[]) {
   persist();
 }
 
+/** Sans base : retire une fiche enseignant supprimée (son historique a été vérifié avant). */
+export function retirerEnseignantLocal(id: string, acteurId: string, details: string): void {
+  const i = teachers.findIndex((t) => t.id === id);
+  if (i < 0) return;
+  teachers.splice(i, 1);
+  logAudit(acteurId, "suppression_fiche", "enseignant", id, details);
+  persist();
+}
+
 export type TeacherInput = Omit<TeacherRecord, "id" | "modulesAssignes" | "heuresMois">;
 
 export function addTeacher(payload: TeacherInput, actorId: string): TeacherRecord {

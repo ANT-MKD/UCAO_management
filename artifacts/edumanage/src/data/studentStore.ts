@@ -2375,6 +2375,34 @@ export function isAnneeCloturee(libelle?: string): boolean {
   return !!store.annees.find((a) => a.libelle === label)?.cloturee;
 }
 
+/** Sans base : l'année clôturée d'une inscription de l'étudiant, qui interdit de la supprimer. */
+export function inscriptionAnneeCloturee(etudiantId: string): string | undefined {
+  const inscription = store.inscriptions.find((i) => i.etudiantId === etudiantId && isAnneeCloturee(i.annee));
+  return inscription ? new AnneeClotureeError(inscription.annee).message : undefined;
+}
+
+/** Sans base : retire les comptes de connexion rattachés à une fiche, avec leurs messages et
+ * notifications (comme les liens « on delete cascade » de la base). */
+export function retirerComptesLies(role: UserRole, lienId: string): void {
+  const ids = new Set(store.users.filter((u) => u.role === role && u.linkedId === lienId).map((u) => u.id));
+  if (ids.size === 0) return;
+  store.users = store.users.filter((u) => !ids.has(u.id));
+  store.notifications = store.notifications.filter((n) => !ids.has(n.userId));
+  store.messages = store.messages.filter((m) => !ids.has(m.fromUserId) && !ids.has(m.toUserId));
+  persist();
+}
+
+/** Sans base : retire une fiche étudiant supprimée et ce qui n'existe que par elle (inscriptions,
+ * demandes, relevés, compte de connexion). Son historique a été vérifié avant : il n'y en a pas. */
+export function retirerEtudiantLocal(id: string, acteurId: string, details: string): void {
+  store.etudiants = store.etudiants.filter((e) => e.id !== id);
+  store.inscriptions = store.inscriptions.filter((i) => i.etudiantId !== id);
+  store.requests = store.requests.filter((r) => r.studentId !== id);
+  store.releves = store.releves.filter((r) => r.etudiantId !== id);
+  retirerComptesLies("student", id);
+  logAudit(acteurId, "suppression_fiche", "etudiant", id, details);
+}
+
 export class AnneeClotureeError extends Error {
   constructor(annee: string) {
     super(`L'année académique ${annee} est clôturée — aucune modification n'est plus possible.`);
