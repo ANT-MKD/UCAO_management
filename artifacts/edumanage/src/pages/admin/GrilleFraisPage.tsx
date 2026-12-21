@@ -16,7 +16,8 @@ import {
   nbEcheancesEffectif,
   resoudreDateGrille,
   periodeAnneeScolaire,
-  decalerLigneGrille,
+  dupliquerGrilleFrais,
+  niveauPourFiliere,
   type GrilleFraisRecord,
   type LigneGrilleFrais,
   type EcheancePersonnalisee,
@@ -25,7 +26,7 @@ import {
 import { parseGrilleFraisExcel, downloadGrilleFraisTemplate, exportGrillesFraisExcel } from "@/lib/grilleFraisImport";
 import { niveauLabel } from "@/lib/teacherCourseUtils";
 import { formatCFA, cn } from "@/lib/utils";
-import { formatDateCourte, premiereAnneeCivile } from "@/lib/anneeAcademique";
+import { formatDateCourte } from "@/lib/anneeAcademique";
 
 const inputClass =
   "w-full px-2.5 py-2 text-sm border border-border rounded-lg bg-background focus:outline-none focus:ring-2 focus:ring-primary/30";
@@ -76,6 +77,22 @@ export default function GrilleFraisPage() {
 
   const niveauxDisponibles = useMemo(() => NIVEAUX.filter((n) => n.filiereId === filiereId), [filiereId]);
   const dupNiveauxDisponibles = useMemo(() => NIVEAUX.filter((n) => n.filiereId === dupFiliereId), [dupFiliereId]);
+  const anneeCloturee = (libelle: string) => !!anneesAcademiques.find((a) => a.libelle === libelle)?.cloturee;
+  // État de la combinaison visée par la duplication : identique à la source (rien à copier),
+  // grille déjà présente (elle sera remplacée) ou année clôturée (la base refuserait).
+  const dupIdentique =
+    !!duplicateTarget &&
+    dupFiliereId === duplicateTarget.filiereId &&
+    dupNiveau === duplicateTarget.niveau &&
+    dupAnnee === duplicateTarget.annee &&
+    dupModeleFraisId === duplicateTarget.modeleFraisId;
+  const dupExistante = dupIdentique
+    ? undefined
+    : grillesFrais.find(
+        (g) => g.filiereId === dupFiliereId && g.niveau === dupNiveau && g.annee === dupAnnee && g.modeleFraisId === dupModeleFraisId,
+      );
+  const dupAnneeCloturee = !!dupAnnee && anneeCloturee(dupAnnee);
+  const dupPossible = !!dupFiliereId && !!dupNiveau && !!dupAnnee && !!dupModeleFraisId && !dupIdentique && !dupAnneeCloturee;
 
   const combinaisonComplete = !!filiereId && !!niveau && !!annee && !!modeleFraisId;
   // Période de l'année de la grille (rentrée → fin, ou 1er sept. → 31 août si non renseignée) :
@@ -216,26 +233,29 @@ export default function GrilleFraisPage() {
     setDuplicateTarget(g);
     setDupFiliereId(g.filiereId);
     setDupNiveau(g.niveau);
-    setDupAnnee(anneeOptions.find((a) => a !== g.annee) ?? g.annee);
+    // Par défaut, l'année la plus récente encore ouverte autre que celle de la source.
+    setDupAnnee(anneeOptions.find((a) => a !== g.annee && !anneeCloturee(a)) ?? g.annee);
     setDupModeleFraisId(g.modeleFraisId);
   };
 
   const confirmerDuplication = () => {
-    if (!duplicateTarget || !dupFiliereId || !dupNiveau || !dupAnnee || !dupModeleFraisId) return;
-    upsertGrilleFrais({
-      filiereId: dupFiliereId,
-      niveau: dupNiveau,
-      annee: dupAnnee,
-      modeleFraisId: dupModeleFraisId,
-      // Les dates complètes suivent la nouvelle année (grille 2025-2026 copiée en 2026-2027 → +1 an).
-      lignes: duplicateTarget.lignes.map((l) => ({
-        ...decalerLigneGrille(l, (premiereAnneeCivile(dupAnnee) - premiereAnneeCivile(duplicateTarget.annee)) || 0),
-        id: makeLigneGrilleFraisId(),
-      })),
-    });
-    toast.success("Grille dupliquée");
+    if (!duplicateTarget || !dupPossible) return;
+    const cible = { filiereId: dupFiliereId, niveau: dupNiveau, annee: dupAnnee, modeleFraisId: dupModeleFraisId };
+    try {
+      dupliquerGrilleFrais(duplicateTarget, cible);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "La duplication a échoué.");
+      return;
+    }
+    const filiere = FILIERES.find((f) => f.id === cible.filiereId);
+    const modele = modelesFrais.find((m) => m.id === cible.modeleFraisId);
+    toast.success(
+      `Grille ${dupExistante ? "remplacée" : "dupliquée"} : ${filiere?.code ?? cible.filiereId} — ${niveauLabel(cible.niveau)} — ${cible.annee} — ${modele?.intitule ?? cible.modeleFraisId}`,
+    );
     setDuplicateTarget(null);
-    editerGrille({ ...duplicateTarget, filiereId: dupFiliereId, niveau: dupNiveau, annee: dupAnnee, modeleFraisId: dupModeleFraisId });
+    // La copie s'ouvre dans l'éditeur, visible même si les filtres de la liste la masquaient.
+    setOverviewFilters(EMPTY_FILTERS);
+    editerGrille({ ...duplicateTarget, ...cible });
   };
 
   const confirmerSuppression = () => {
@@ -783,7 +803,7 @@ export default function GrilleFraisPage() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label htmlFor="grille-frais-champ-5" className="block text-xs font-medium text-muted-foreground mb-1.5">Filière</label>
-                <select id="grille-frais-champ-5" value={dupFiliereId} onChange={(e) => { setDupFiliereId(e.target.value); setDupNiveau(""); }} className={inputClass} data-testid="grille-frais-dupliquer-filiere">
+                <select id="grille-frais-champ-5" value={dupFiliereId} onChange={(e) => { setDupFiliereId(e.target.value); setDupNiveau(niveauPourFiliere(NIVEAUX, e.target.value, dupNiveau)); }} className={inputClass} data-testid="grille-frais-dupliquer-filiere">
                   {FILIERES.map((f) => (
                     <option key={f.id} value={f.id}>{f.code}</option>
                   ))}
@@ -792,6 +812,7 @@ export default function GrilleFraisPage() {
               <div>
                 <label htmlFor="grille-frais-champ-6" className="block text-xs font-medium text-muted-foreground mb-1.5">Niveau</label>
                 <select id="grille-frais-champ-6" value={dupNiveau} onChange={(e) => setDupNiveau(e.target.value)} className={inputClass} data-testid="grille-frais-dupliquer-niveau">
+                  <option value="">— Sélectionner —</option>
                   {dupNiveauxDisponibles.map((n) => (
                     <option key={n.id} value={n.alias}>{n.nom}</option>
                   ))}
@@ -801,7 +822,7 @@ export default function GrilleFraisPage() {
                 <label htmlFor="grille-frais-champ-7" className="block text-xs font-medium text-muted-foreground mb-1.5">Année scolaire</label>
                 <select id="grille-frais-champ-7" value={dupAnnee} onChange={(e) => setDupAnnee(e.target.value)} className={inputClass} data-testid="grille-frais-dupliquer-annee">
                   {anneeOptions.map((a) => (
-                    <option key={a} value={a}>{a}</option>
+                    <option key={a} value={a} disabled={anneeCloturee(a)}>{a}{anneeCloturee(a) ? " (clôturée)" : ""}</option>
                   ))}
                 </select>
               </div>
@@ -814,8 +835,20 @@ export default function GrilleFraisPage() {
                 </select>
               </div>
             </div>
-            {dupFiliereId === duplicateTarget.filiereId && dupNiveau === duplicateTarget.niveau && dupAnnee === duplicateTarget.annee && dupModeleFraisId === duplicateTarget.modeleFraisId && (
-              <p className="text-xs text-amber-600">Cette combinaison est identique à la grille source — elle sera simplement réenregistrée telle quelle.</p>
+            {dupIdentique && (
+              <p className="text-xs text-amber-700 dark:text-amber-400" data-testid="grille-frais-dupliquer-identique">
+                C&apos;est la grille source : changez au moins la filière, le niveau, l&apos;année ou le modèle de frais.
+              </p>
+            )}
+            {dupAnneeCloturee && (
+              <p className="text-xs text-red-600" data-testid="grille-frais-dupliquer-cloturee">
+                L&apos;année {dupAnnee} est clôturée : ses grilles ne peuvent plus être modifiées.
+              </p>
+            )}
+            {dupExistante && !dupAnneeCloturee && (
+              <p className="text-xs text-amber-700 dark:text-amber-400" data-testid="grille-frais-dupliquer-existante">
+                Une grille existe déjà pour cette combinaison ({dupExistante.lignes.length} ligne(s)) : elle sera remplacée par la copie.
+              </p>
             )}
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setDuplicateTarget(null)} className="px-4 py-2 border border-border rounded-xl text-sm hover:bg-muted">
@@ -824,11 +857,11 @@ export default function GrilleFraisPage() {
               <button
                 type="button"
                 onClick={confirmerDuplication}
-                disabled={!dupFiliereId || !dupNiveau || !dupAnnee || !dupModeleFraisId}
+                disabled={!dupPossible}
                 className="px-4 py-2 bg-primary text-white rounded-xl text-sm font-medium hover:bg-primary/90 disabled:opacity-40"
                 data-testid="grille-frais-dupliquer-confirmer"
               >
-                Dupliquer
+                {dupExistante ? "Remplacer" : "Dupliquer"}
               </button>
             </div>
           </div>
