@@ -4,7 +4,7 @@ import { Lock, Plus, Pencil, Trash2, Users, X, Download, Upload, FileSpreadsheet
 import { toast } from "sonner";
 import { PageHeader } from "@/components/admin/PageHeader";
 import { KPICard } from "@/components/admin/KPICard";
-import { DataTable, Column } from "@/components/admin/DataTable";
+import { DataTable, Column, filtrerParRecherche } from "@/components/admin/DataTable";
 import { StatusBadge } from "@/components/admin/StatusBadge";
 import { UserAvatar } from "@/components/admin/UserAvatar";
 import { FILIERES } from "@/data/mockData";
@@ -60,6 +60,9 @@ export default function ClassesPage() {
     if (statutFilter === "ouverte" && c.cloturee) return false;
     return true;
   }), [classes, filiereFilter, niveauFilter, anneeFilter, statutFilter]);
+  // Recherche du tableau, tenue ici pour que l'export retienne les mêmes lignes que l'écran.
+  const [recherche, setRecherche] = useState("");
+  const listeAffichee = useMemo(() => filtrerParRecherche(filteredData, recherche), [filteredData, recherche]);
 
   const niveaux = [...new Set(classes.map((c) => c.niveau))];
   const annees = [...new Set(classes.map((c) => c.annee))];
@@ -144,7 +147,7 @@ export default function ClassesPage() {
               <Upload size={13} /> Importer
               <input ref={importInputRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={(e) => handleImportFile(e.target.files?.[0])} data-testid="classe-import-input" />
             </label>
-            <button onClick={() => exportClassesToExcel(filteredData)} className="flex items-center gap-1.5 px-3 py-2 border border-border rounded-xl text-xs hover:bg-muted transition-colors text-muted-foreground" title="Exporter la liste affichée">
+            <button onClick={() => exportClassesToExcel(listeAffichee)} className="flex items-center gap-1.5 px-3 py-2 border border-border rounded-xl text-xs hover:bg-muted transition-colors text-muted-foreground" title="Exporter la liste affichée">
               <Download size={13} /> Exporter
             </button>
             <button onClick={() => setLocation("/admin/classes/new")} className="flex items-center gap-2 px-4 py-2 bg-primary text-white rounded-xl text-sm font-medium hover:bg-primary/90 transition-colors">
@@ -162,6 +165,8 @@ export default function ClassesPage() {
         columns={columns as unknown as Column<Record<string, unknown>>[]}
         data={filteredData as unknown as Record<string, unknown>[]}
         searchable
+        search={recherche}
+        onSearchChange={setRecherche}
         searchPlaceholder="Rechercher une classe pédagogique..."
         activeFiltersCount={activeFiltersCount}
         onClearFilters={() => { setFiliereFilter(""); setNiveauFilter(""); setAnneeFilter(""); setStatutFilter(""); }}

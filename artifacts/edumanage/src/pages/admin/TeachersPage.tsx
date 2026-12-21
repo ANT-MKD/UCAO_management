@@ -4,7 +4,7 @@ import { Plus, Eye, Pencil, Users, X, Download, Upload, FileSpreadsheet, Trash2 
 import { toast } from "sonner";
 import { PageHeader } from "@/components/admin/PageHeader";
 import { KPICard } from "@/components/admin/KPICard";
-import { DataTable, Column } from "@/components/admin/DataTable";
+import { DataTable, Column, filtrerParRecherche } from "@/components/admin/DataTable";
 import { UserAvatar } from "@/components/admin/UserAvatar";
 import { useTeachers } from "@/hooks/useTeacherStore";
 import type { TeacherRecord } from "@/data/teacherStore";
@@ -99,6 +99,9 @@ export default function TeachersPage() {
       return true;
     });
   }, [enseignants, gradeFilter, specialiteFilter, tauxMin, tauxMax, sexeFilter, heuresMin, heuresMax]);
+  // Recherche du tableau, tenue ici pour que l'export retienne les mêmes lignes que l'écran.
+  const [recherche, setRecherche] = useState("");
+  const listeAffichee = useMemo(() => filtrerParRecherche(filteredData, recherche), [filteredData, recherche]);
 
   const permanents = enseignants.filter((e) => e.grade === "Permanent").length;
   const vacataires = enseignants.filter((e) => e.grade === "Vacataire").length;
@@ -154,7 +157,7 @@ export default function TeachersPage() {
       <PageHeader
         breadcrumb={[{ label: "Admin" }, { label: "Utilisateurs" }, { label: "Enseignants" }]}
         title="Enseignants"
-        subtitle={`${filteredData.length} enseignant(s) affiché(s)`}
+        subtitle={`${listeAffichee.length} enseignant(s) affiché(s)`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <button onClick={() => void telechargerModele()} className="flex items-center gap-1.5 px-3 py-2 border border-border rounded-xl text-xs hover:bg-muted transition-colors text-muted-foreground" title="Télécharger le modèle « Liste des enseignants » à remplir" data-testid="teacher-modele">
@@ -164,7 +167,7 @@ export default function TeachersPage() {
               <Upload size={13} /> Importer
               <input ref={importInputRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={(e) => handleImportFile(e.target.files?.[0])} data-testid="teacher-import-input" />
             </label>
-            <button onClick={() => void exporter(filteredData)} className="flex items-center gap-1.5 px-3 py-2 border border-border rounded-xl text-xs hover:bg-muted transition-colors text-muted-foreground" title="Exporter la liste affichée (même présentation que le modèle)" data-testid="teacher-export">
+            <button onClick={() => void exporter(listeAffichee)} className="flex items-center gap-1.5 px-3 py-2 border border-border rounded-xl text-xs hover:bg-muted transition-colors text-muted-foreground" title="Exporter la liste affichée (même présentation que le modèle)" data-testid="teacher-export">
               <Download size={13} /> Exporter
             </button>
             <button onClick={() => setLocation("/admin/teachers/new")} className="flex items-center gap-2 px-4 py-2 bg-primary text-white rounded-xl text-sm font-medium hover:bg-primary/90 transition-colors">
@@ -182,6 +185,8 @@ export default function TeachersPage() {
         columns={columns as unknown as Column<Record<string, unknown>>[]}
         data={filteredData as unknown as Record<string, unknown>[]}
         searchable
+        search={recherche}
+        onSearchChange={setRecherche}
         searchPlaceholder="Rechercher un enseignant..."
         activeFiltersCount={activeFiltersCount}
         onClearFilters={() => { setGradeFilter(""); setSpecialiteFilter(""); setTauxMin(""); setTauxMax(""); setSexeFilter(""); setHeuresMin(""); setHeuresMax(""); }}

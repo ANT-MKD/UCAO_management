@@ -4,7 +4,7 @@ import { Plus, Pencil, Trash2, Building2, Monitor, X, Download, Upload, FileSpre
 import { toast } from "sonner";
 import { PageHeader } from "@/components/admin/PageHeader";
 import { KPICard } from "@/components/admin/KPICard";
-import { DataTable, Column } from "@/components/admin/DataTable";
+import { DataTable, Column, filtrerParRecherche } from "@/components/admin/DataTable";
 import { StatusBadge } from "@/components/admin/StatusBadge";
 import { type SallePhysiqueRecord } from "@/data/structureStore";
 import { useSalles } from "@/hooks/useStructureStore";
@@ -59,6 +59,9 @@ export default function SallesPage() {
     if (capMin && s.capacite < parseInt(capMin)) return false;
     return true;
   }), [salles, typeFilter, batimentFilter, statutFilter, capMin]);
+  // Recherche du tableau, tenue ici pour que l'export retienne les mêmes lignes que l'écran.
+  const [recherche, setRecherche] = useState("");
+  const listeAffichee = useMemo(() => filtrerParRecherche(filteredData, recherche), [filteredData, recherche]);
 
   const activeFiltersCount = [typeFilter, batimentFilter, statutFilter, capMin].filter(Boolean).length;
   const totalCapacite = filteredData.reduce((sum, s) => sum + s.capacite, 0);
@@ -111,7 +114,7 @@ export default function SallesPage() {
               <Upload size={13} /> Importer
               <input ref={importInputRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={(e) => handleImportFile(e.target.files?.[0])} data-testid="salle-import-input" />
             </label>
-            <button onClick={() => exportSallesToExcel(filteredData)} className="flex items-center gap-1.5 px-3 py-2 border border-border rounded-xl text-xs hover:bg-muted transition-colors text-muted-foreground" title="Exporter la liste affichée">
+            <button onClick={() => exportSallesToExcel(listeAffichee)} className="flex items-center gap-1.5 px-3 py-2 border border-border rounded-xl text-xs hover:bg-muted transition-colors text-muted-foreground" title="Exporter la liste affichée">
               <Download size={13} /> Exporter
             </button>
             <button onClick={() => setLocation("/admin/salles/new")} className="flex items-center gap-2 px-4 py-2 bg-primary text-white rounded-xl text-sm font-medium hover:bg-primary/90 transition-colors">
@@ -129,6 +132,8 @@ export default function SallesPage() {
         columns={columns as unknown as Column<Record<string, unknown>>[]}
         data={filteredData as unknown as Record<string, unknown>[]}
         searchable
+        search={recherche}
+        onSearchChange={setRecherche}
         searchPlaceholder="Rechercher une salle physique..."
         activeFiltersCount={activeFiltersCount}
         onClearFilters={() => { setTypeFilter(""); setBatimentFilter(""); setStatutFilter(""); setCapMin(""); }}

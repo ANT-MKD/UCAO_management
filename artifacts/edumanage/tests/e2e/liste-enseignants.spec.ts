@@ -75,4 +75,18 @@ test("enseignants : modèle, importation avec aperçu et comptes, exportation au
   expect(lignes[1][0]).toBe("Liste des enseignants");
   expect(lignes[6].slice(0, 8)).toEqual(["ENS-IMP-7", "Fatou", "SOW", "F", "780001122", "fatou.sow@test.sn", "Gestion", "Vacataire"]);
   expect(lignes[7][12]).toBe("Total : 1 enseignant");
+
+  // « Exporter » (la liste affichée) suit la recherche du tableau : seule la ligne trouvée part.
+  await page.getByPlaceholder("Rechercher un enseignant...").fill("fatou.sow");
+  await expect(page.getByText("1 enseignant(s) affiché(s)")).toBeVisible();
+  const recherche = await telecharger(page, () => page.getByTestId("teacher-export").click());
+  const lignesRecherche = XLSX.utils.sheet_to_json<string[]>(recherche.lu.Sheets.Enseignants, { header: 1, defval: "" });
+  expect(lignesRecherche[6].slice(0, 3)).toEqual(["ENS-IMP-7", "Fatou", "SOW"]);
+  expect(lignesRecherche[7][12]).toBe("Total : 1 enseignant");
+  // Sans recherche, toute la liste repart.
+  await page.getByPlaceholder("Rechercher un enseignant...").fill("");
+  const tout = await telecharger(page, () => page.getByTestId("teacher-export").click());
+  const nbEnseignants = await page.evaluate(async () => (await import("/src/data/teacherStore.ts")).getTeachers().length);
+  const lignesTout = XLSX.utils.sheet_to_json<string[]>(tout.lu.Sheets.Enseignants, { header: 1, defval: "" });
+  expect(lignesTout[6 + nbEnseignants][12]).toBe(`Total : ${nbEnseignants} enseignants`);
 });

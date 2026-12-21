@@ -88,6 +88,19 @@ test.describe("listes d'étudiants", () => {
     expect(lignes[5][6]).toBe(`Classe : ${classe}`);
     expect(lignes[7].slice(0, 3)).toEqual([d.matricule, "Awa", "SECK"]);
     expect(lignes[8][9]).toBe("Total : 1 étudiant");
+
+    // « Exporter » (la liste affichée) suit la recherche du tableau : une recherche sans résultat
+    // n'exporte rien, au lieu de toute la liste.
+    await page.getByPlaceholder("Rechercher par nom, matricule, email...").fill("introuvable");
+    let telechargements = 0;
+    page.on("download", () => telechargements++);
+    await page.getByTestId("student-export").click();
+    await expect(page.getByText("Aucun étudiant à exporter.")).toBeVisible();
+    expect(telechargements).toBe(0);
+    await page.getByPlaceholder("Rechercher par nom, matricule, email...").fill("SECK");
+    const trouve = await telecharger(page, () => page.getByTestId("student-export").click());
+    const lignesTrouve = XLSX.utils.sheet_to_json<string[]>(trouve.lu.Sheets[trouve.lu.SheetNames[0]], { header: 1, defval: "" });
+    expect(lignesTrouve[7].slice(1, 3)).toEqual(["Awa", "SECK"]);
   });
 
   test("modifier une fiche : crayon de la liste et bouton du dossier ; le matricule reste verrouillé", async ({ page }) => {

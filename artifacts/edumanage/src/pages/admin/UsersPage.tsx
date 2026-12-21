@@ -4,7 +4,7 @@ import { Link, useLocation } from "wouter";
 import { Plus, Image as ImageIcon, Eye, Download, Link2 } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/admin/PageHeader";
-import { DataTable, type Column } from "@/components/admin/DataTable";
+import { DataTable, filtrerParRecherche, type Column } from "@/components/admin/DataTable";
 import { FormModal } from "@/components/admin/FormModal";
 import { UserAvatar } from "@/components/admin/UserAvatar";
 import { useComptesAdmin, useRolesAdmin } from "@/hooks/useComptesAdmin";
@@ -56,6 +56,9 @@ export default function UsersPage() {
   const [envoi, setEnvoi] = useState(false);
 
   const filtered = roleFilter ? comptes.filter((c) => c.role === roleFilter) : comptes;
+  // Recherche du tableau, tenue ici pour que l'export retienne les mêmes comptes que l'écran.
+  const [recherche, setRecherche] = useState("");
+  const listeAffichee = filtrerParRecherche(filtered, recherche);
 
   /** Fiches enseignant pas encore reliées à un compte de connexion — une fiche ne peut être
    * choisie que par un seul compte, jamais deux, sans quoi deux comptes se disputeraient le même
@@ -219,7 +222,7 @@ export default function UsersPage() {
         subtitle="Comptes réels d'administration et de professeurs — les étudiants sont gérés via l'inscription"
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <button onClick={() => exportUsersToExcel(filtered)} className="inline-flex items-center gap-1.5 px-3 py-2.5 border border-border rounded-xl text-xs font-medium hover:bg-muted transition-colors text-muted-foreground" title="Exporter la liste" data-testid="user-export">
+            <button onClick={() => exportUsersToExcel(listeAffichee)} className="inline-flex items-center gap-1.5 px-3 py-2.5 border border-border rounded-xl text-xs font-medium hover:bg-muted transition-colors text-muted-foreground" title="Exporter la liste" data-testid="user-export">
               <Download size={13} /> Exporter
             </button>
             {teachersDisponibles.length > 0 && (
@@ -251,6 +254,8 @@ export default function UsersPage() {
         columns={columns}
         data={filtered as unknown as Record<string, unknown>[]}
         searchable
+        search={recherche}
+        onSearchChange={setRecherche}
         searchPlaceholder="Nom, identifiant, email..."
         onRowClick={(row) => setLocation(`/admin/users/${(row as unknown as UserAccountRecord).id}`)}
         emptyMessage="Aucun utilisateur."
