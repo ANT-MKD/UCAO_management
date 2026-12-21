@@ -9,6 +9,7 @@ import { PageHeader } from "@/components/admin/PageHeader";
 import { FormModal } from "@/components/admin/FormModal";
 import { ENSEIGNANTS } from "@/data/mockData";
 import { updateSeancePosition, dupliquerSemaine } from "@/data/studentStore";
+import { estSeanceCommune, uneSeanceParGroupe } from "@/lib/coursCommuns";
 import { useSeances } from "@/hooks/useStudentStore";
 import { useClasses, useSalles } from "@/hooks/useStructureStore";
 import { useTypesSeance, useJoursFeries } from "@/hooks/useScheduleSettingsStore";
@@ -171,8 +172,11 @@ export default function SchedulePage() {
     else if (viewMode === "salle") list = list.filter((s) => s.salleId === viewTarget);
     else if (viewMode === "prof" && selectedProf) list = list.filter((s) => matchesProf(selectedProf, s.prof, s.profId));
     else if (viewMode === "prof") list = [];
-    return list;
+    // Par salle ou par professeur : un cours commun n'est qu'un seul créneau.
+    return viewMode === "classe" ? list : uneSeanceParGroupe(list);
   }, [seances, viewMode, viewTarget, selectedProf, weekMonday]);
+  const classesDuCours = (s: { id: string; classe: string; seanceCommune?: string }) =>
+    estSeanceCommune(s, seances) ? seances.filter((x) => x.seanceCommune === s.seanceCommune).map((x) => x.classe).join(" + ") : s.classe;
 
   // Évènements : jamais en mode "Par professeur" (pas de champ prof) — visibles en classe/salle,
   // uniquement s'ils sont génériques (aucune classe/salle choisie) ou s'ils ciblent celle affichée.
@@ -543,11 +547,14 @@ export default function SchedulePage() {
                           <div className="flex items-start gap-1">
                             <GripVertical size={10} className="text-muted-foreground/50 mt-0.5 shrink-0 opacity-0 group-hover:opacity-100" />
                             <div className="flex-1 min-w-0">
-                              <div className="text-[10px] font-bold truncate" style={{ color: colors.text }}>{s.ec}</div>
+                              <div className="text-[10px] font-bold truncate" style={{ color: colors.text }}>
+                                {estSeanceCommune(s, seances) && <span className="mr-1 px-1 rounded bg-white/70 text-[8px] font-bold text-indigo-700" title={`Cours commun ${classesDuCours(s)}`} data-testid="edt-badge-commun">Commun</span>}
+                                {s.ec}
+                              </div>
                               <div className="text-[9px] text-muted-foreground">{s.heureDebut}–{s.heureFin}</div>
                               {height > 50 && (
                                 <>
-                                  <div className="text-[9px] text-muted-foreground truncate">{s.salle} · {s.classe}</div>
+                                  <div className="text-[9px] text-muted-foreground truncate">{s.salle} · {classesDuCours(s)}</div>
                                   <div className="text-[9px] text-muted-foreground truncate">{s.prof}</div>
                                 </>
                               )}

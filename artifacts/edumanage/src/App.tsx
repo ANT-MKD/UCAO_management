@@ -48,6 +48,7 @@ const ClasseFormPage = lazy(() => import("@/pages/admin/ClasseFormPage"));
 const SalleFormPage = lazy(() => import("@/pages/admin/SalleFormPage"));
 const UEFormPage = lazy(() => import("@/pages/admin/UEFormPage"));
 const ECFormPage = lazy(() => import("@/pages/admin/ECFormPage"));
+const CoursCommunsPage = lazy(() => import("@/pages/admin/CoursCommunsPage"));
 
 // Planning
 const SchedulePage = lazy(() => import("@/pages/admin/SchedulePage"));
@@ -455,6 +456,9 @@ function AppRouter() {
       {/* ECs */}
       <Route path="/admin/ecs/new">
         <Admin><ECFormPage /></Admin>
+      </Route>
+      <Route path="/admin/ecs/cours-communs">
+        <Admin><CoursCommunsPage /></Admin>
       </Route>
       <Route path="/admin/ecs/:id/edit">
         {(p) => <Admin><ECFormPage id={p.id} /></Admin>}

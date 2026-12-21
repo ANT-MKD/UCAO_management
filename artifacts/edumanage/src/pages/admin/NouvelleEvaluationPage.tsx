@@ -11,6 +11,7 @@ import { useTypesEvaluation } from "@/hooks/useTypeEvaluationStore";
 import { useAuth } from "@/contexts/AuthContext";
 import { cn } from "@/lib/utils";
 import { ueDansLaClasse } from "@/data/optionNiveauStore";
+import { partenairesPossibles } from "@/lib/coursCommuns";
 
 const inputClass = "w-full px-3 py-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-primary/30";
 
@@ -36,6 +37,8 @@ export default function NouvelleEvaluationPage() {
   const [typeEvaluationId, setTypeEvaluationId] = useState("");
   const [poids, setPoids] = useState<number | "">("");
   const [saving, setSaving] = useState(false);
+  /** Cours commun : classes de l'autre option pour lesquelles la même évaluation est créée. */
+  const [aussiPour, setAussiPour] = useState<string[]>([]);
 
   const filiere = FILIERES.find((f) => f.id === filiereId);
   const niveau = NIVEAUX.find((n) => n.id === niveauId);
@@ -49,6 +52,9 @@ export default function NouvelleEvaluationPage() {
     (c) => c.filiereId === filiereId && c.niveau === niveau?.alias && c.annee === annee && !c.cloturee,
   );
   const semestresDisponibles = SEMESTRES.filter((s) => s.filiere === filiere?.code && s.niveau === niveau?.alias);
+  // Cours commun (EC déclaré commun entre options) : la même évaluation peut être créée pour les
+  // autres classes ; chaque classe garde ses notes.
+  const partenaires = coursChoisi?.coursCommun ? partenairesPossibles(coursChoisi, classeId, ues, ecs, classesDisponibles) : [];
   const coursDisponibles = ecs.filter((ec) => {
     const ue = ues.find((u) => u.id === ec.ueId);
     return !!ue && ue.filiereId === filiereId && ue.niveau === niveau?.alias && ue.semestre === semestre?.alias && ueDansLaClasse(ue, classeId);
@@ -71,6 +77,7 @@ export default function NouvelleEvaluationPage() {
   };
   const handleClasseChange = (value: string) => {
     setClasseId(value);
+    setAussiPour([]);
     setSemestreId(""); setEcId("");
     setProfesseurId(""); setProfesseur(""); setType(""); setTypeEvaluationId(""); setPoids("");
   };
@@ -81,6 +88,7 @@ export default function NouvelleEvaluationPage() {
   };
   const handleCoursChange = (value: string) => {
     setEcId(value);
+    setAussiPour([]);
     const ec = ecs.find((e) => e.id === value);
     // ec.responsableId n'est renseigné que si un admin l'a défini via ECFormPage ; à défaut,
     // le nom en clair du responsable (issu des mêmes données de seed) permet de retrouver le
@@ -119,23 +127,26 @@ export default function NouvelleEvaluationPage() {
     if (!peutSoumettre || !niveau || !semestre || !type) return;
     setSaving(true);
     try {
-      createEvaluation({
-        filiereId,
-        annee,
-        niveauId,
-        niveau: niveau.alias,
-        classeId,
-        semestreId,
-        semestre: `${semestre.nom} (${semestre.alias})`,
-        ecId,
-        professeurId: professeurId || undefined,
-        professeur: professeur.trim(),
-        type,
-        typeEvaluationId: typeEvaluationId || undefined,
-        poids: Number(poids),
-        creePar: currentUser?.name ?? "Administration",
-      });
-      toast.success(`Évaluation "${type === "devoir" ? "Devoir" : "Examen"}" créée pour ${coursChoisi?.libelle ?? "le cours"}`);
+      const pour = [{ classeId, ecId }, ...partenaires.filter((p) => aussiPour.includes(p.classe.id)).map((p) => ({ classeId: p.classe.id, ecId: p.ec.id }))];
+      for (const cible of pour) {
+        createEvaluation({
+          filiereId,
+          annee,
+          niveauId,
+          niveau: niveau.alias,
+          classeId: cible.classeId,
+          semestreId,
+          semestre: `${semestre.nom} (${semestre.alias})`,
+          ecId: cible.ecId,
+          professeurId: professeurId || undefined,
+          professeur: professeur.trim(),
+          type,
+          typeEvaluationId: typeEvaluationId || undefined,
+          poids: Number(poids),
+          creePar: currentUser?.name ?? "Administration",
+        });
+      }
+      toast.success(`Évaluation "${type === "devoir" ? "Devoir" : "Examen"}" créée pour ${coursChoisi?.libelle ?? "le cours"}${pour.length > 1 ? ` (${pour.length} classes)` : ""}`);
       handleFiliereChange("");
     } finally {
       setSaving(false);
@@ -260,6 +271,24 @@ export default function NouvelleEvaluationPage() {
               data-testid="eval-poids"
             />
             <p className="text-[11px] text-muted-foreground mt-1">Modifiable ensuite via Mise à jour poids évaluation.</p>
+          </div>
+        )}
+
+        {type && partenaires.length > 0 && (
+          <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 dark:border-indigo-900 dark:bg-indigo-950/30" data-testid="eval-cours-commun">
+            <p className="text-xs font-semibold text-indigo-800 dark:text-indigo-200 mb-2">Cours commun : créer la même évaluation pour</p>
+            {partenaires.map((p) => (
+              <label key={p.classe.id} className="flex items-center gap-2 text-sm cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={aussiPour.includes(p.classe.id)}
+                  onChange={(e) => setAussiPour((prev) => (e.target.checked ? [...prev, p.classe.id] : prev.filter((x) => x !== p.classe.id)))}
+                  data-testid={`eval-aussi-${p.classe.id}`}
+                />
+                Créer aussi pour {p.classe.nom} <span className="text-xs text-muted-foreground">({p.ec.code})</span>
+              </label>
+            ))}
+            <p className="text-[11px] text-muted-foreground mt-1">Les notes restent saisies et calculées classe par classe.</p>
           </div>
         )}
 

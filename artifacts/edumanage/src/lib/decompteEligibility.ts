@@ -6,6 +6,7 @@ import type { TeacherCourseStatusRecord } from "@/data/teacherCourseStatusStore"
 import type { PointageRecord } from "@/data/pointageStore";
 import type { EnseignantRecord } from "@/lib/teacherUtils";
 import { makeTeacherRateId, TAUX_ABATTEMENT_DEFAUT } from "@/data/teacherRateStore";
+import { pointageRemunere } from "@/data/pointageStore";
 import { makeTeacherCourseStatusId } from "@/data/teacherCourseStatusStore";
 import { buildTeacherCourses, niveauLabel } from "@/lib/teacherCourseUtils";
 
@@ -43,6 +44,9 @@ export interface DiagnosticDecompte {
   horsCours: number;
   /** Pointages soumis ou en brouillon, pas encore validés. */
   enAttente: number;
+  /** Pointages d'une autre classe d'un cours commun : heures comptées pour la classe, mais le
+   * professeur n'est payé qu'une fois pour le cours. */
+  coursCommun: number;
 }
 
 export interface TauxApplicable {
@@ -84,10 +88,13 @@ export function analyserDecompteTauxHoraire(
 ): { lines: EligibleDecompteLine[]; diagnostic: DiagnosticDecompte } {
   const courseItems = buildTeacherCourses(teacher, seances, ecs, ues, classes, annee);
   const lines: EligibleDecompteLine[] = [];
-  const diagnostic: DiagnosticDecompte = { sansTaux: 0, forfait: 0, aTerme: 0, horsCours: 0, enAttente: 0 };
-  const aPayer = pointages.filter(
+  const diagnostic: DiagnosticDecompte = { sansTaux: 0, forfait: 0, aTerme: 0, horsCours: 0, enAttente: 0, coursCommun: 0 };
+  const valides = pointages.filter(
     (p) => p.teacherId === teacher.id && p.annee === annee && p.statut === "valide" && !pointageIdsDejaDecomptes.has(p.id),
   );
+  // Cours commun : le professeur n'est payé qu'une fois, pour une seule de ses classes.
+  const aPayer = valides.filter(pointageRemunere);
+  diagnostic.coursCommun = valides.length - aPayer.length;
   diagnostic.enAttente = pointages.filter(
     (p) => p.teacherId === teacher.id && p.annee === annee && (p.statut === "soumis" || p.statut === "brouillon"),
   ).length;

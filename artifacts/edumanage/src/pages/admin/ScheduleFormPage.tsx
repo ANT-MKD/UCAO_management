@@ -1,13 +1,16 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLocation, useRoute, useSearch } from "wouter";
 import { useForm } from "react-hook-form";
-import { ArrowLeft, Check, Calendar, Clock, MapPin, User, BookOpen, AlertTriangle, Ban } from "lucide-react";
+import { ArrowLeft, Check, Calendar, Clock, MapPin, User, BookOpen, AlertTriangle, Ban, Users } from "lucide-react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/admin/PageHeader";
 import { ENSEIGNANTS } from "@/data/mockData";
-import { addSeance, modifierSeance, annulerSeance, getSeances } from "@/data/studentStore";
+import { addSeance, modifierSeance, annulerSeance, getSeances, getSeancesDuGroupe } from "@/data/studentStore";
 import { useAuth } from "@/contexts/AuthContext";
-import { useEcs } from "@/hooks/useCurriculumStore";
+import { useEcs, useUes } from "@/hooks/useCurriculumStore";
+import { useAnneeActuelle, useSeances } from "@/hooks/useStudentStore";
+import { usePointages } from "@/hooks/usePointageStore";
+import { alerteDepassement, dureeHeures, heuresCoursParType, partenairesPossibles } from "@/lib/coursCommuns";
 import { getUeById } from "@/data/curriculumStore";
 import { getOptionById, ueConcerneClasse } from "@/data/optionNiveauStore";
 import { useClasses, useSalles } from "@/hooks/useStructureStore";
@@ -61,6 +64,14 @@ export default function ScheduleFormPage() {
   const SALLES = useSalles();
   const TYPES_SEANCE = useTypesSeance().filter((t) => t.categorie === "emploi_du_temps");
   const [conflicts, setConflicts] = useState<string[]>([]);
+  const UES = useUes();
+  const SEANCES = useSeances();
+  const POINTAGES = usePointages();
+  const anneeActuelle = useAnneeActuelle();
+  /** Cours commun : classes cochées qui rejoignent la séance (même salle, même professeur). */
+  const [communAvec, setCommunAvec] = useState<string[]>([]);
+  const [annulerPourCetteClasse, setAnnulerPourCetteClasse] = useState(false);
+  const groupeEdite = useMemo(() => (seanceEditee ? getSeancesDuGroupe(seanceEditee) : []), [seanceEditee]);
 
   const form = useForm<SeanceForm>({
     defaultValues: seanceEditee
@@ -99,6 +110,30 @@ export default function ScheduleFormPage() {
   const classe = CLASSES.find((c) => c.id === (seanceEditee?.classeId ?? values.classeId));
   const salle = SALLES.find((s) => s.id === values.salleId);
   const jourLabel = values.date ? JOURS[dateToJour(values.date)] : undefined;
+
+  // Cours commun : les autres classes qui suivent cet EC, ou un EC déclaré commun avec lui.
+  const partenaires = useMemo(() => {
+    if (seanceEditee || !ec || !classe) return [];
+    const classesAnnee = CLASSES.filter((c) => c.annee === classe.annee);
+    return partenairesPossibles(ec, classe.id, UES, ECS, classesAnnee);
+  }, [seanceEditee, ec, classe, CLASSES, UES, ECS]);
+  useEffect(() => { setCommunAvec([]); }, [values.ecId, values.classeId]);
+  const partenairesChoisis = partenaires.filter((p) => communAvec.includes(p.classe.id));
+  const classesDeLaSeance = seanceEditee
+    ? groupeEdite.map((g) => CLASSES.find((c) => c.id === g.classeId)).filter((c): c is NonNullable<typeof c> => !!c)
+    : [classe, ...partenairesChoisis.map((p) => p.classe)].filter((c): c is NonNullable<typeof c> => !!c);
+  const effectif = classesDeLaSeance.reduce((n, c) => n + (c.inscrits || 0), 0);
+  const alertes: string[] = [];
+  if (salle && salle.capacite > 0 && effectif > salle.capacite) {
+    alertes.push(`${salle.nom} compte ${salle.capacite} places pour ${effectif} inscrits (${classesDeLaSeance.map((c) => c.nom).join(" + ")}).`);
+  }
+  if (!seanceEditee && ec && classe && values.heureDebut && values.heureFin) {
+    const duree = dureeHeures(values.heureDebut, values.heureFin);
+    for (const m of [{ classe, ec }, ...partenairesChoisis]) {
+      const a = alerteDepassement(m.classe.nom, values.type, heuresCoursParType(m.ec, m.classe.id, anneeActuelle, SEANCES, POINTAGES), duree);
+      if (a) alertes.push(a);
+    }
+  }
   const typeColor = TYPES_SEANCE.find((t) => t.code === values.type)?.couleur ?? "#4f46e5";
 
   const onSubmit = form.handleSubmit((data) => {
@@ -150,6 +185,7 @@ export default function ScheduleFormPage() {
       heureDebut: data.heureDebut,
       heureFin: data.heureFin,
       type: data.type,
+      communAvec: partenairesChoisis.map((p) => ({ classeId: p.classe.id, ecId: p.ec.id })),
     });
     if (result.conflicts.length > 0) {
       setConflicts(result.conflicts.map((c) => c.label));
@@ -163,9 +199,10 @@ export default function ScheduleFormPage() {
 
   const annuler = () => {
     if (!seanceEditee) return;
-    const res = annulerSeance(seanceEditee.id, motifAnnulation, currentUser?.id ?? "system");
+    const seulementCetteClasse = groupeEdite.length > 1 && annulerPourCetteClasse;
+    const res = annulerSeance(seanceEditee.id, motifAnnulation, currentUser?.id ?? "system", { seulementCetteClasse });
     if (!res.ok) { toast.error(res.reason ?? "Annulation impossible"); setConfirmerAnnulation(false); return; }
-    toast.success("Cours annulé — étudiants et professeur prévenus");
+    toast.success(seulementCetteClasse ? `Cours annulé pour ${seanceEditee.classe} — les autres classes le gardent` : "Cours annulé — étudiants et professeur prévenus");
     setLocation(`/admin/schedule?week=${seanceEditee.semaineDu}`);
   };
 
@@ -190,7 +227,9 @@ export default function ScheduleFormPage() {
           { label: seanceEditee ? "Modifier la séance" : "Nouvelle séance" },
         ]}
         title={seanceEditee ? "Modifier la séance" : "Planifier une séance"}
-        subtitle={seanceEditee ? `${seanceEditee.ec} — ${seanceEditee.classe} : date, horaire, salle ou enseignant ; la classe et l'enseignant sont prévenus` : "Formulaire complet — EC, classe, salle, horaire et enseignant"}
+        subtitle={seanceEditee
+          ? `${seanceEditee.ec} — ${groupeEdite.length > 1 ? `cours commun ${groupeEdite.map((g) => g.classe).join(" + ")}` : seanceEditee.classe} : date, horaire, salle ou enseignant ; les classes et l'enseignant sont prévenus`
+          : "Formulaire complet — EC, classe, salle, horaire et enseignant"}
         actions={
           <button
             onClick={() => setLocation(seanceEditee ? `/admin/schedule?week=${seanceEditee.semaineDu}` : "/admin/schedule")}
@@ -206,6 +245,12 @@ export default function ScheduleFormPage() {
           <div className="lg:col-span-3 p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">
             <div className="flex items-center gap-2 font-semibold mb-2"><AlertTriangle size={16} /> Impossible d'enregistrer — conflits détectés</div>
             <ul className="list-disc pl-5 space-y-1">{conflicts.map((c) => <li key={c}>{c}</li>)}</ul>
+          </div>
+        )}
+        {alertes.length > 0 && (
+          <div className="lg:col-span-3 p-4 bg-amber-50 border border-amber-200 rounded-xl text-sm text-amber-800 dark:bg-amber-950/40 dark:border-amber-900 dark:text-amber-200" data-testid="seance-alertes">
+            <div className="flex items-center gap-2 font-semibold mb-2"><AlertTriangle size={16} /> À vérifier (l&apos;enregistrement reste possible)</div>
+            <ul className="list-disc pl-5 space-y-1">{alertes.map((a) => <li key={a}>{a}</li>)}</ul>
           </div>
         )}
         <form noValidate onSubmit={onSubmit} className="lg:col-span-2 space-y-5">
@@ -237,6 +282,31 @@ export default function ScheduleFormPage() {
                 </select>
               </div>
             </div>
+            {partenaires.length > 0 && (
+              <div className="mt-4 rounded-xl border border-indigo-200 bg-indigo-50/60 p-3 dark:border-indigo-900 dark:bg-indigo-950/30" data-testid="seance-cours-commun">
+                <p className="text-xs font-semibold text-indigo-800 dark:text-indigo-200 flex items-center gap-1.5 mb-2"><Users size={14} /> Cours commun : même créneau, même salle, même enseignant</p>
+                <div className="space-y-1.5">
+                  {partenaires.map((p) => (
+                    <label key={p.classe.id} className="flex items-center gap-2 text-sm cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={communAvec.includes(p.classe.id)}
+                        onChange={(e) => setCommunAvec((prev) => (e.target.checked ? [...prev, p.classe.id] : prev.filter((x) => x !== p.classe.id)))}
+                        data-testid={`seance-commun-${p.classe.id}`}
+                      />
+                      Cours commun avec {p.classe.nom}
+                      <span className="text-xs text-muted-foreground">({p.ec.code}{p.ec.id === ec?.id ? "" : ` — ${p.ec.libelle}`}, CM {p.ec.volCm} · TD {p.ec.volTd} · TP {p.ec.volTp})</span>
+                    </label>
+                  ))}
+                </div>
+                <p className="text-[11px] text-muted-foreground mt-2">Une séance par classe, un seul cahier de textes ; l&apos;enseignant n&apos;est payé qu&apos;une fois. Les heures en plus d&apos;une seule classe se planifient sans cocher.</p>
+              </div>
+            )}
+            {seanceEditee && groupeEdite.length > 1 && (
+              <p className="mt-4 text-xs rounded-xl border border-indigo-200 bg-indigo-50/60 px-3 py-2 text-indigo-800 dark:border-indigo-900 dark:bg-indigo-950/30 dark:text-indigo-200" data-testid="seance-commune-info">
+                Cours commun {groupeEdite.map((g) => g.classe).join(" + ")} : les modifications s&apos;appliquent à toutes ces classes.
+              </p>
+            )}
           </section>
 
           <section className="bg-card border border-border rounded-2xl p-6" style={{ boxShadow: "var(--shadow-sm)" }}>
@@ -299,7 +369,13 @@ export default function ScheduleFormPage() {
           {seanceEditee && (
             <section className="bg-card border border-red-200 dark:border-red-900 rounded-2xl p-6" style={{ boxShadow: "var(--shadow-sm)" }}>
               <h3 className="font-bold text-red-600 mb-1 flex items-center gap-2"><Ban size={18} /> Annuler ce cours</h3>
-              <p className="text-xs text-muted-foreground mb-3">La séance est retirée de l&apos;emploi du temps ; les étudiants de {seanceEditee.classe} et l&apos;enseignant reçoivent une notification avec le motif.</p>
+              <p className="text-xs text-muted-foreground mb-3">La séance est retirée de l&apos;emploi du temps ; les étudiants de {groupeEdite.length > 1 && !annulerPourCetteClasse ? groupeEdite.map((g) => g.classe).join(" + ") : seanceEditee.classe} et l&apos;enseignant reçoivent une notification avec le motif.</p>
+              {groupeEdite.length > 1 && (
+                <div className="flex flex-wrap gap-4 mb-3 text-sm">
+                  <label className="flex items-center gap-2"><input type="radio" checked={!annulerPourCetteClasse} onChange={() => setAnnulerPourCetteClasse(false)} /> Pour toutes les classes du cours commun</label>
+                  <label className="flex items-center gap-2"><input type="radio" checked={annulerPourCetteClasse} onChange={() => setAnnulerPourCetteClasse(true)} data-testid="seance-annuler-cette-classe" /> Pour {seanceEditee.classe} seulement</label>
+                </div>
+              )}
               <input aria-label="Motif communiqué (ex : enseignant en mission, salle indisponible)"
                 value={motifAnnulation}
                 onChange={(e) => setMotifAnnulation(e.target.value)}
@@ -349,7 +425,7 @@ export default function ScheduleFormPage() {
                   <Clock size={14} /> {jourLabel} · {values.heureDebut} – {values.heureFin}
                 </div>
                 <div className="flex items-center gap-2 text-muted-foreground">
-                  <MapPin size={14} /> {salle?.nom ?? "—"} · {classe?.nom ?? "—"}
+                  <MapPin size={14} /> {salle?.nom ?? "—"} · {classesDeLaSeance.length > 1 ? classesDeLaSeance.map((c) => c.nom).join(" + ") : classe?.nom ?? "—"}
                 </div>
                 <div className="flex items-center gap-2 text-muted-foreground">
                   <User size={14} /> {profLabel(values.prof) || "—"}

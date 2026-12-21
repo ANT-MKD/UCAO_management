@@ -320,7 +320,14 @@ export default function TeacherPointageTraitementPage() {
                     <td className="px-3 py-3 text-center whitespace-nowrap">
                       {p.heureDebut} – {p.heureFin}
                     </td>
-                    <td className="px-3 py-3 text-center font-semibold">{p.volumePointe} h</td>
+                    <td className="px-3 py-3 text-center font-semibold">
+                      {p.volumePointe} h
+                      {p.remunere === false && (
+                        <p className="text-[10px] font-medium text-indigo-700 dark:text-indigo-300 whitespace-nowrap" title="Heures comptées pour cette classe ; l'enseignant est payé une seule fois pour le cours commun." data-testid="pointage-commun-non-paye">
+                          Cours commun — non payé
+                        </p>
+                      )}
+                    </td>
                     <td className="px-3 py-3 text-center">
                       <span className={cn("text-xs px-2 py-0.5 rounded-full font-medium", STATUT_CLS[p.statut])}>
                         {STATUT_LABEL[p.statut as Exclude<TraitementStatut, "">] ?? p.statut}

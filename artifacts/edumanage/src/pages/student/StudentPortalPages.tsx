@@ -214,7 +214,10 @@ export function StudentSchedulePage() {
                           }}
                         >
                           <div className="text-[10px] font-bold truncate" style={{ color: colors.text }}>{s.ec}</div>
-                          <div className="text-[9px] text-muted-foreground">{s.heureDebut}–{s.heureFin}</div>
+                          <div className="text-[9px] text-muted-foreground">
+                            {s.heureDebut}–{s.heureFin}
+                            {s.seanceCommune && <span className="ml-1 px-1 rounded bg-white/70 text-[8px] font-bold text-indigo-700" title="Cours suivi avec une autre classe (cours commun)" data-testid="edt-etudiant-commun">Cours commun</span>}
+                          </div>
                           {height > 50 && (
                             <>
                               <div className="text-[9px] text-muted-foreground truncate">{s.salle}</div>

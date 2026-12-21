@@ -16,8 +16,10 @@ import { useJoursFeries } from "@/hooks/useScheduleSettingsStore";
 import { mondayOf, matchesProf } from "@/lib/teacherUtils";
 import { TAILLE_MAX_RESSOURCE_OCTETS } from "@/data/ressourcePedagogiqueStore";
 import { cn, formatShortDate } from "@/lib/utils";
+import { estSeanceCommune, seancesDuGroupe, uneSeanceParGroupe } from "@/lib/coursCommuns";
 import {
   submitCahierSeance,
+  submitCahierCoursCommun,
   getCahierStatsForEc,
   getCahierPourSeanceEtDate,
   dateDeLaSeance,
@@ -73,6 +75,10 @@ export function TeacherCahierFormPage({ id }: { id?: string }) {
   const [photos, setPhotos] = useState<string[]>([]);
   const [pieces, setPieces] = useState<CahierAttachment[]>([]);
   const [presences, setPresences] = useState<CahierPresenceEntry[]>([]);
+  /** Cours commun : séance (donc classe) de chaque étudiant de l'appel, et cahier déjà commencé
+   * de chaque classe. */
+  const [seanceParEtudiant, setSeanceParEtudiant] = useState<Record<string, string>>({});
+  const [cahierIdsGroupe, setCahierIdsGroupe] = useState<Record<string, string>>({});
   const [devoirDonne, setDevoirDonne] = useState("");
   const [dateLimite, setDateLimite] = useState("");
   const [fichierRemise, setFichierRemise] = useState("");
@@ -99,7 +105,29 @@ export function TeacherCahierFormPage({ id }: { id?: string }) {
     setLiens((existing.liensExternes || []).join("\n"));
     setPhotos(existing.photosTableau || []);
     setPieces(existing.piecesJointes || []);
-    setPresences(existing.presences);
+    // Cours commun : l'appel de toutes les classes, chacune depuis son cahier du même jour.
+    const seanceExistante = seances.find((s) => s.id === existing.seanceId);
+    const membres = seanceExistante ? seancesDuGroupe(seanceExistante, seances) : [];
+    if (membres.length > 1) {
+      const ids: Record<string, string> = { [existing.seanceId]: existing.id };
+      const parEtudiant: Record<string, string> = {};
+      const toutes: CahierPresenceEntry[] = [];
+      for (const m of membres) {
+        const c = m.id === existing.seanceId
+          ? existing
+          : cahiers.find((x) => x.seanceId === m.id && x.date === existing.date && x.statut !== "valide" && x.sujet);
+        if (!c) continue;
+        ids[m.id] = c.id;
+        for (const pr of c.presences) { parEtudiant[pr.etudiantId] = m.id; toutes.push(pr); }
+      }
+      setCahierIdsGroupe(ids);
+      setSeanceParEtudiant(parEtudiant);
+      setPresences(toutes);
+    } else {
+      setCahierIdsGroupe({});
+      setSeanceParEtudiant({});
+      setPresences(existing.presences);
+    }
     setDevoirDonne(existing.travail?.devoirDonne ?? "");
     setDateLimite(existing.travail?.dateLimite ?? "");
     setFichierRemise(existing.travail?.fichierARemettre ?? "");
@@ -111,27 +139,37 @@ export function TeacherCahierFormPage({ id }: { id?: string }) {
     setMotifAnnulation(existing.motifAnnulation ?? "");
   }, [existing?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const mine = seances.filter((s) => myTeacher && matchesProf(myTeacher, s.prof, s.profId) && s.semaineDu === mondayOf(date));
+  // Un cours commun n'apparaît qu'une fois (un seul cahier pour ses classes).
+  const mine = uneSeanceParGroupe(seances.filter((s) => myTeacher && matchesProf(myTeacher, s.prof, s.profId) && s.semaineDu === mondayOf(date)));
   const seance = seances.find((s) => s.id === seanceId);
+  const groupe = seance ? seancesDuGroupe(seance, seances) : [];
+  const coursCommun = groupe.length > 1;
+  const classesDuGroupe = (s: typeof seance) => (s ? seancesDuGroupe(s, seances).map((g) => g.classe).join(" + ") : "");
   const ec = ecs.find((e) => e.id === seance?.ecId);
   const ue = ues.find((u) => u.id === ec?.ueId);
   // Le roster respecte les mêmes règles que Saisie des Notes/Rattrapage : un étudiant en
   // abandon n'a plus de cours à suivre, un étudiant retiré de cet EC (Mise à jour cours
   // étudiants) en sort, un étudiant ajouté à cet EC y entre même hors de sa classe réelle.
-  const etudiantsRetiresIds = seance ? new Set(getEtudiantsRetiresPourCours(seance.classeId, seance.ecId)) : new Set<string>();
-  const etudiantsAjoutesIds = seance ? new Set(getEtudiantsAjoutesPourCours(seance.classeId, seance.ecId)) : new Set<string>();
-  const classeStudents = students.filter((s) => {
-    if (s.statut === "abandon") return false;
-    const estMembre = s.classeId === seance?.classeId;
-    const estAjoute = etudiantsAjoutesIds.has(s.id);
-    return (estMembre && !etudiantsRetiresIds.has(s.id)) || estAjoute;
+  // Cours commun : l'appel réunit les étudiants de chaque classe, chacun rattaché à la séance de
+  // sa classe (son absence compte dans le cours de sa classe).
+  const rosterParSeance = groupe.map((membre) => {
+    const etudiantsRetiresIds = new Set(getEtudiantsRetiresPourCours(membre.classeId, membre.ecId));
+    const etudiantsAjoutesIds = new Set(getEtudiantsAjoutesPourCours(membre.classeId, membre.ecId));
+    return {
+      seance: membre,
+      etudiants: students.filter((s) => {
+        if (s.statut === "abandon") return false;
+        const estMembre = s.classeId === membre.classeId;
+        const estAjoute = etudiantsAjoutesIds.has(s.id);
+        return (estMembre && !etudiantsRetiresIds.has(s.id)) || estAjoute;
+      }),
+    };
   });
   const stats = seance ? getCahierStatsForEc(seance.ecId) : null;
   // Cahier déjà soumis (non rejeté) pour la séance choisie : on l'ouvre au lieu d'en créer un second.
-  const cahierExistantBrut = seance ? getCahierPourSeanceEtDate(seance.id, dateDeLaSeance(seance)) : undefined;
-  const cahierExistant = cahierExistantBrut && cahierExistantBrut.statut !== "rejete" && cahierExistantBrut.id !== activeCahierId && cahierExistantBrut.sujet
-    ? cahierExistantBrut
-    : undefined;
+  const cahierExistant = groupe
+    .map((membre) => getCahierPourSeanceEtDate(membre.id, dateDeLaSeance(membre)))
+    .find((c) => c && c.statut !== "rejete" && c.id !== activeCahierId && !Object.values(cahierIdsGroupe).includes(c.id) && c.sujet);
 
   // Arrivée par un lien (?seanceId=&date=) : la date suit toujours le jour réel de la séance.
   useEffect(() => {
@@ -143,18 +181,23 @@ export function TeacherCahierFormPage({ id }: { id?: string }) {
       skipResetRef.current = false;
       return;
     }
+    setCahierIdsGroupe({});
     if (!seance) {
       setPresences([]);
+      setSeanceParEtudiant({});
       return;
     }
-    setPresences(
-      classeStudents.map((s) => ({
-        etudiantId: s.id,
-        nom: `${s.prenom} ${s.nom}`,
-        statut: "present" as const,
-        justification: "",
-      })),
-    );
+    const parEtudiant: Record<string, string> = {};
+    const appel: CahierPresenceEntry[] = [];
+    for (const { seance: membre, etudiants } of rosterParSeance) {
+      for (const s of etudiants) {
+        if (parEtudiant[s.id]) continue;
+        parEtudiant[s.id] = membre.id;
+        appel.push({ etudiantId: s.id, nom: `${s.prenom} ${s.nom}`, statut: "present" as const, justification: "" });
+      }
+    }
+    setSeanceParEtudiant(parEtudiant);
+    setPresences(appel);
   }, [seanceId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function setPresence(etudiantId: string, statut: CahierPresenceEntry["statut"]) {
@@ -213,7 +256,7 @@ export function TeacherCahierFormPage({ id }: { id?: string }) {
       return;
     }
     try {
-      submitCahierSeance({
+      const contenu = {
         seanceId,
         prof: currentUser?.name ?? "Enseignant",
         date,
@@ -233,8 +276,19 @@ export function TeacherCahierFormPage({ id }: { id?: string }) {
         etatSeance,
         motifAnnulation: etatSeance === "annulee" ? motifAnnulation : undefined,
         asDraft,
-        cahierId: activeCahierId,
-      });
+      };
+      if (coursCommun) {
+        // Un cahier par classe : même contenu, l'appel de chaque classe.
+        const presencesParSeance: Record<string, CahierPresenceEntry[]> = Object.fromEntries(groupe.map((g) => [g.id, []]));
+        for (const pr of presences) presencesParSeance[seanceParEtudiant[pr.etudiantId] ?? groupe[0].id]?.push(pr);
+        submitCahierCoursCommun({
+          ...contenu,
+          presencesParSeance,
+          cahierIdsParSeance: { ...cahierIdsGroupe, ...(activeCahierId ? { [seanceId]: activeCahierId } : {}) },
+        });
+      } else {
+        submitCahierSeance({ ...contenu, presences, cahierId: activeCahierId });
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Enregistrement impossible.");
       return;
@@ -263,9 +317,9 @@ export function TeacherCahierFormPage({ id }: { id?: string }) {
       ["Salle", seance.salle],
       ["Type", seance.type],
       ["Horaire", `${JOURS[seance.jour]} ${seance.heureDebut}–${seance.heureFin}`],
-      ["Classe", seance.classe],
+      coursCommun ? ["Classes (cours commun)", groupe.map((g) => g.classe).join(" + ")] : ["Classe", seance.classe],
     ];
-  }, [seance, ue, ec]);
+  }, [seance, ue, ec, coursCommun, groupe.map((g) => g.id).join()]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (notFound) {
     return (
@@ -321,6 +375,7 @@ export function TeacherCahierFormPage({ id }: { id?: string }) {
                 onChange={(e) => {
                   setDate(e.target.value);
                   setActiveCahierId(undefined);
+                  setCahierIdsGroupe({});
                   setSeanceId("");
                 }}
               />
@@ -333,6 +388,7 @@ export function TeacherCahierFormPage({ id }: { id?: string }) {
                 value={seanceId}
                 onChange={(e) => {
                   setActiveCahierId(undefined);
+                  setCahierIdsGroupe({});
                   setSeanceId(e.target.value);
                   // La date du cahier est celle de la séance choisie (jamais un autre jour).
                   const choisie = mine.find((x) => x.id === e.target.value);
@@ -344,7 +400,7 @@ export function TeacherCahierFormPage({ id }: { id?: string }) {
                   const cahierDuJour = getCahierPourSeanceEtDate(s.id, dateDeLaSeance(s));
                   return (
                     <option key={s.id} value={s.id}>
-                      {cahierDuJour ? "✓ " : ""}{JOURS[s.jour]} {formatShortDate(dateDeLaSeance(s))} {s.heureDebut}–{s.heureFin} — {s.ec} ({s.classe}) · {s.salle}
+                      {cahierDuJour ? "✓ " : ""}{JOURS[s.jour]} {formatShortDate(dateDeLaSeance(s))} {s.heureDebut}–{s.heureFin} — {s.ec} ({estSeanceCommune(s, seances) ? `cours commun ${classesDuGroupe(s)}` : s.classe}) · {s.salle}
                       {cahierDuJour ? ` — déjà ${cahierDuJour.statut === "rejete" ? "rejeté" : "soumis"}` : ""}
                     </option>
                   );
@@ -488,11 +544,22 @@ export function TeacherCahierFormPage({ id }: { id?: string }) {
                       <h3 className="font-bold text-sm">Présences</h3>
                       <span className="text-xs text-muted-foreground">Taux auto : <strong>{taux}%</strong> ({presentCount}/{presences.length})</span>
                     </div>
-                    <div className="max-h-64 overflow-auto space-y-2">
-                      {presences.map((p) => {
+                    {coursCommun && (
+                      <p className="text-xs text-muted-foreground" data-testid="cahier-cours-commun">
+                        Cours commun {groupe.map((g) => g.classe).join(" + ")} : un seul cahier pour toutes les classes ; chaque absence compte dans le cours de la classe de l&apos;étudiant.
+                      </p>
+                    )}
+                    <div className={cn("overflow-auto space-y-2", coursCommun ? "max-h-[28rem]" : "max-h-64")}>
+                      {presences.map((p, index) => {
                         const periode = getAbsencePeriodeCouvrant(p.etudiantId, date);
+                        const seanceEtudiant = seanceParEtudiant[p.etudiantId];
+                        const titreClasse = coursCommun && (index === 0 || seanceParEtudiant[presences[index - 1].etudiantId] !== seanceEtudiant)
+                          ? groupe.find((g) => g.id === seanceEtudiant)?.classe ?? ""
+                          : null;
                         return (
-                        <div key={p.etudiantId} className="flex flex-wrap items-center gap-2 border-b border-border pb-2">
+                        <div key={p.etudiantId}>
+                        {titreClasse !== null && <p className="text-xs font-semibold text-primary pt-1">{titreClasse}</p>}
+                        <div className="flex flex-wrap items-center gap-2 border-b border-border pb-2">
                           <span className="text-sm font-medium min-w-[140px]">{p.nom}</span>
                           {periode && p.statut !== "absent" && (
                             <button
@@ -540,6 +607,7 @@ export function TeacherCahierFormPage({ id }: { id?: string }) {
                               onChange={(e) => setRetardMinutes(p.etudiantId, Number(e.target.value))}
                             />
                           )}
+                        </div>
                         </div>
                       );})}
                       {presences.length === 0 && <p className="text-sm text-muted-foreground">Aucun étudiant dans cette classe.</p>}

@@ -109,8 +109,10 @@ enregistrerMiroir({
     }),
     partie<EcRecord>({
       table: "ecs",
-      colonnes: ["id", "code", "libelle", "abrege", "ue", "ueId", "credits", "volCm", "volTd", "volTp", "volTpe", "vht", "responsable", "responsableId"],
+      colonnes: ["id", "code", "libelle", "abrege", "ue", "ueId", "credits", "volCm", "volTd", "volTp", "volTpe", "vht", "responsable", "responsableId",
+        "coursCommun"],
       defauts: { ue: "", volCm: 0, volTd: 0, volTp: 0, volTpe: 0, vht: 0, responsable: "" },
+      nulSiVide: ["coursCommun"],
       lire: getEcs,
       remplacer: remplacerEcs,
     }),

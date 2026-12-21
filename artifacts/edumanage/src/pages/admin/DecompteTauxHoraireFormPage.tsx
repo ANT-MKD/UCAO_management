@@ -325,6 +325,9 @@ function RaisonsExclusion({ diagnostic, className }: { diagnostic: DiagnosticDec
     texte: `${pluriel(diagnostic.enAttente, "pointage attend", "pointages attendent")} encore ${diagnostic.enAttente > 1 ? "leur" : "sa"} validation.`,
     lien: { href: "/admin/teachers/pointage", libelle: "Valider les pointages" },
   });
+  if (diagnostic.coursCommun) raisons.push({
+    texte: `${pluriel(diagnostic.coursCommun, "pointage validé est celui d'une autre classe", "pointages validés sont ceux d'autres classes")} d'un cours commun : les heures comptent pour la classe, l'enseignant est payé une seule fois.`,
+  });
   if (diagnostic.horsCours) raisons.push({
     texte: `${pluriel(diagnostic.horsCours, "pointage validé porte", "pointages validés portent")} sur un cours qui n'existe plus cette année (EC ou classe supprimée, ou séances retirées de l'emploi du temps).`,
   });

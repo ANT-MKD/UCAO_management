@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { estSeanceCommune, groupeSeance, uneSeanceParGroupe } from "@/lib/coursCommuns";
 import { useLocation } from "wouter";
 import { CalendarCheck, ClipboardCheck, UserCheck2, XCircle, Plus } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
@@ -48,10 +49,19 @@ export function TeacherCahierPage() {
 
   const myTeacher = useMemo(() => teachers.find((t) => t.id === currentUser?.linkedId) ?? null, [teachers, currentUser?.linkedId]);
 
-  const mineCahiers = useMemo(
-    () => cahiers.filter((c) => myTeacher && matchesProf(myTeacher, c.prof, c.profId)).sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)),
-    [cahiers, myTeacher],
-  );
+  // Cours commun : un cahier par classe, mais un seul cahier pour le professeur (classes réunies).
+  const { mineCahiers, classesDuCahier } = useMemo(() => {
+    const miens = cahiers.filter((c) => myTeacher && matchesProf(myTeacher, c.prof, c.profId)).sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
+    const cle = (c: CahierSeanceRecord) => {
+      const seance = seances.find((x) => x.id === c.seanceId);
+      return seance && estSeanceCommune(seance, seances) ? `${groupeSeance(seance)}|${c.date}` : c.id;
+    };
+    const classes = new Map<string, string[]>();
+    for (const c of miens) classes.set(cle(c), [...(classes.get(cle(c)) ?? []), c.classe]);
+    const vus = new Set<string>();
+    const uniques = miens.filter((c) => (vus.has(cle(c)) ? false : (vus.add(cle(c)), true)));
+    return { mineCahiers: uniques, classesDuCahier: (c: CahierSeanceRecord) => (classes.get(cle(c)) ?? [c.classe]).join(" + ") };
+  }, [cahiers, myTeacher, seances]);
   const moisCourant = new Date().toISOString().slice(0, 7);
   const cahiersCeMois = mineCahiers.filter((c) => c.date.startsWith(moisCourant) && c.statut !== "brouillon");
   const cahiersSoumis = mineCahiers.filter((c) => c.statut !== "brouillon");
@@ -60,7 +70,8 @@ export function TeacherCahierPage() {
     ? Math.round((cahiersSoumis.reduce((s, c) => s + (c.tauxPresence || 0), 0) / cahiersSoumis.length) * 10) / 10
     : 0;
 
-  const mine = seances.filter((s) => myTeacher && matchesProf(myTeacher, s.prof, s.profId) && s.semaineDu === mondayOf(date));
+  const mine = uneSeanceParGroupe(seances.filter((s) => myTeacher && matchesProf(myTeacher, s.prof, s.profId) && s.semaineDu === mondayOf(date)));
+  const classesDeLaSeance = (s: SeanceRecord) => (estSeanceCommune(s, seances) ? `commun ${seances.filter((x) => x.seanceCommune === s.seanceCommune).map((x) => x.classe).join(" + ")}` : s.classe);
   const jourChoisi = date ? jourDeLaSemaine(date) : -1;
   const seancesDuJour = mine.filter((s) => s.jour === jourChoisi);
   const seancesAvecStatut = seancesDuJour.map((s) => ({
@@ -138,7 +149,7 @@ export function TeacherCahierPage() {
                     : "Cliquer pour saisir ce cahier"
                 }
               >
-                {cahier ? (cahier.statut === "rejete" ? "✗ Rejeté" : "✓ Fait") : "○ À faire"} — {s.heureDebut} {s.ec} ({s.classe})
+                {cahier ? (cahier.statut === "rejete" ? "✗ Rejeté" : "✓ Fait") : "○ À faire"} — {s.heureDebut} {s.ec} ({classesDeLaSeance(s)})
               </button>
             ))}
           </div>
@@ -166,7 +177,7 @@ export function TeacherCahierPage() {
                     title={modifiable ? "Rouvrir ce cahier pour le modifier" : "Cahier validé — non modifiable"}
                   >
                     <div className="flex flex-wrap justify-between gap-2">
-                      <span className="font-medium">{c.sujet || c.ec} · {c.classe}</span>
+                      <span className="font-medium">{c.sujet || c.ec} · {classesDuCahier(c)}</span>
                       <span className={cn("text-xs px-2 py-0.5 rounded-full", STATUT_CLS[c.statut] ?? "bg-muted")}>{LIBELLE_STATUT_CAHIER[c.statut] ?? c.statut} · {LIBELLE_ETAT_SEANCE[c.etatSeance] ?? c.etatSeance}</span>
                     </div>
                     <p className="text-xs text-muted-foreground mt-1">{formatShortDate(c.date)} · {c.typeSeance} · présence {c.tauxPresence}%</p>

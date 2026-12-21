@@ -4,7 +4,7 @@ import { Check, X, NotebookPen, Search } from "lucide-react";
 import { PageHeader } from "@/components/admin/PageHeader";
 import { useAuth } from "@/contexts/AuthContext";
 import { useAnneesAcademiques, useCahiers, useCahiersAnnee } from "@/hooks/useStudentStore";
-import { validateCahier } from "@/data/studentStore";
+import { validateCahier, nombreCahiersFreres } from "@/data/studentStore";
 import { toast } from "sonner";
 import { cn, formatShortDate } from "@/lib/utils";
 import { LIBELLE_ETAT_SEANCE, LIBELLE_STATUT_CAHIER } from "@/lib/cahierLibelles";
@@ -54,8 +54,11 @@ export default function CahiersAdminPage() {
 
   function act(id: string, approve: boolean) {
     if (!currentUser) return;
+    // Cours commun : le cahier des autres classes du même cours suit la même décision.
+    const freres = nombreCahiersFreres(id);
     const pointage = validateCahier(id, currentUser.id, approve);
-    toast.success(approve ? `Cahier validé${pointage ? ` — pointage de ${pointage.volumePointe} h en attente de confirmation` : ""}` : "Cahier rejeté");
+    const avec = freres > 0 ? ` pour les ${freres + 1} classes du cours commun` : "";
+    toast.success(approve ? `Cahier validé${avec}${pointage ? ` — pointage de ${pointage.volumePointe} h en attente de confirmation` : ""}` : `Cahier rejeté${avec}`);
   }
 
   return (

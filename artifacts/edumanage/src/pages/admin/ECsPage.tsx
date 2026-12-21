@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useLocation } from "wouter";
-import { Plus, Pencil, Trash2, FileText } from "lucide-react";
+import { Plus, Pencil, Trash2, FileText, Link2 } from "lucide-react";
 import { PageHeader } from "@/components/admin/PageHeader";
 import { KPICard } from "@/components/admin/KPICard";
 import { DataTable, Column } from "@/components/admin/DataTable";
@@ -79,7 +79,15 @@ export default function ECsPage() {
 
   const columns: Column<EcRecord>[] = [
     { key: "code", header: "Code EC", render: (r) => <span className="font-mono text-xs font-bold px-2.5 py-1 bg-primary/10 text-primary rounded-lg" style={{ fontFamily: "JetBrains Mono, monospace" }}>{r.code}</span> },
-    { key: "libelle", header: "Élément constitutif", sortable: true, render: (r) => <span className="font-medium text-foreground">{r.libelle}</span> },
+    {
+      key: "libelle", header: "Élément constitutif", sortable: true,
+      render: (r) => (
+        <span className="font-medium text-foreground">
+          {r.libelle}
+          {r.coursCommun && <span className="ml-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300" title="Enseigné avec un EC d'une autre option (cours commun)">Commun</span>}
+        </span>
+      ),
+    },
     { key: "abrege", header: "Intitulé abrégé", render: (r) => <span className="text-xs font-mono text-muted-foreground">{r.abrege || "—"}</span> },
     { key: "ue", header: "Code UE", render: (r) => <span className="text-xs text-muted-foreground font-mono">{r.ue}</span> },
     {
@@ -147,6 +155,9 @@ export default function ECsPage() {
           <div className="flex items-center gap-2 flex-wrap">
             <MaquetteExportButton ues={maquetteUes} ecs={filtered} />
             <CurriculumImportButton filiereIdParDefaut={filiereId} />
+            <button onClick={() => setLocation("/admin/ecs/cours-communs")} className="flex items-center gap-2 px-4 py-2 border border-border rounded-xl text-sm font-medium hover:bg-muted transition-colors" data-testid="ecs-cours-communs">
+              <Link2 size={15} /> Cours communs
+            </button>
             <button onClick={() => setLocation("/admin/ecs/new")} className="flex items-center gap-2 px-4 py-2 bg-primary text-white rounded-xl text-sm font-medium hover:bg-primary/90 transition-colors">
               <Plus size={15} /> Nouvel EC
             </button>

@@ -42,6 +42,9 @@ export interface PartieMiroir<R extends { id: string }> {
   remplacer: (fiches: R[]) => void;
   /** Ordre d'envoi des lignes modifiées (ex. l'année « actuelle » en dernier). */
   ordreEnvoi?: (a: Ligne, b: Ligne) => number;
+  /** Lignes que la base juge ensemble (ex. les séances d'un même cours commun) : elles partent
+   * dans le même paquet, jamais séparées. */
+  groupeEnvoi?: (ligne: Ligne) => string;
   /** Fiches qui partent vers la base ; les autres restent propres au navigateur (ex. valeurs par
    * défaut jamais réglées par un administrateur). */
   envoyable?: (fiche: R) => boolean;
@@ -623,6 +626,28 @@ async function mettreAJour(table: string, ligne: Ligne): Promise<void> {
 /** Envoie tout ce qui a changé, dans l'ordre des liens (ordre d'enregistrement des miroirs : les
  * parents d'abord), puis les suppressions à l'envers. Une action qui touche plusieurs stores
  * (ouvrir l'année suivante crée l'année puis ses classes) part donc dans le bon ordre. */
+/** Paquets de 500 lignes au plus ; les lignes d'un même groupe restent dans le même paquet. */
+export function enPaquets(lignes: Ligne[], groupe?: (ligne: Ligne) => string, taille = 500): Ligne[][] {
+  const groupes = new Map<string, Ligne[]>();
+  lignes.forEach((l, i) => {
+    const cle = groupe ? groupe(l) : String(i);
+    const membres = groupes.get(cle);
+    if (membres) membres.push(l);
+    else groupes.set(cle, [l]);
+  });
+  const paquets: Ligne[][] = [];
+  let courant: Ligne[] = [];
+  for (const membres of groupes.values()) {
+    if (courant.length > 0 && courant.length + membres.length > taille) {
+      paquets.push(courant);
+      courant = [];
+    }
+    courant.push(...membres);
+  }
+  if (courant.length > 0) paquets.push(courant);
+  return paquets;
+}
+
 async function envoyer(): Promise<void> {
   if (modifiees.size === 0) return;
   const lot = miroirs.filter((m) => modifiees.has(m.cle));
@@ -693,8 +718,7 @@ async function envoyer(): Promise<void> {
         continue;
       }
       // Par paquets (un import de maquette peut compter des centaines d'EC).
-      for (let i = 0; i < changees.length; i += 500) {
-        const paquet = changees.slice(i, i + 500);
+      for (const paquet of enPaquets(changees, partie.groupeEnvoi)) {
         await deposerFichiers(partie, paquet, enSuspens);
         const { error } = await client().from(partie.table).upsert(paquet, { onConflict: "id" });
         if (error) {

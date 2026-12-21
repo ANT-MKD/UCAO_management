@@ -52,9 +52,12 @@ enregistrerMiroir({
   parties: [
     partie<SeanceRecord>({
       table: "seances",
-      colonnes: ["id", "ec", "ecId", "classe", "classeId", "jour", "semaineDu", "heureDebut", "heureFin", "salle", "salleId", "prof", "profId", "type", "annee"],
+      colonnes: ["id", "ec", "ecId", "classe", "classeId", "jour", "semaineDu", "heureDebut", "heureFin", "salle", "salleId", "prof", "profId", "type", "annee",
+        "seanceCommune"],
       defauts: { ec: "", classe: "", salle: "", prof: "", type: "" },
-      nulSiVide: ["salleId", "profId"],
+      nulSiVide: ["salleId", "profId", "seanceCommune"],
+      // Les séances d'un même cours commun sont jugées ensemble par la base.
+      groupeEnvoi: (l) => String(l.seance_commune ?? l.id),
       lire: getSeances,
       remplacer: remplacerSeances,
     }),
@@ -100,7 +103,9 @@ enregistrerMiroir({
     partie<PointageRecord>({
       table: "pointages",
       colonnes: ["id", "teacherId", "ecId", "classeId", "annee", "seanceId", "cahierId", "date", "heureDebut", "heureFin", "type", "salleId",
-        "volumePointe", "remarque", "statut", "motifRejet", ["createdAt", "cree_le"]],
+        "volumePointe", "remarque", "statut", "motifRejet", ["createdAt", "cree_le"], "remunere"],
+      // « Payé » est fixé par la base (faux pour la séance secondaire d'un cours commun).
+      defauts: { remunere: true },
       nulSiVide: ["seanceId", "cahierId", "salleId"],
       lire: getPointages,
       remplacer: remplacerPointages,

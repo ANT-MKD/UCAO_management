@@ -1,4 +1,5 @@
 import { useMemo, useState, useEffect, useCallback } from "react";
+import { estSeancePayee } from "@/lib/coursCommuns";
 import { useLocation, useSearch } from "wouter";
 import { Search, Clock, AlertTriangle, Save, Send } from "lucide-react";
 import { toast } from "sonner";
@@ -293,6 +294,8 @@ export default function TeacherPointageFormPage() {
       remarque: remarque.trim() || undefined,
       statut,
       createdAt: new Date().toISOString(),
+      // Séance d'une autre classe d'un cours commun : heures comptées, payées une seule fois.
+      remunere: seanceId ? estSeancePayee(seances.find((x) => x.id === seanceId) ?? { id: seanceId }, seances) : true,
     });
 
     toast.success(statut === "brouillon" ? "Pointage enregistré en brouillon" : "Pointage soumis pour traitement");

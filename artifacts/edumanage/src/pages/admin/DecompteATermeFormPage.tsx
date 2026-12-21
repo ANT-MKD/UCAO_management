@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { pointageRemunere } from "@/data/pointageStore";
 import { useLocation } from "wouter";
 import { Search, FileCheck2 } from "lucide-react";
 import { toast } from "sonner";
@@ -101,6 +102,8 @@ export default function DecompteATermeFormPage() {
             p.classeId === course.classeId &&
             p.annee === anneeScolaire &&
             p.statut === "valide" &&
+            // Cours commun : payé une seule fois.
+            pointageRemunere(p) &&
             !sourceIdsDejaDecomptes.has(p.id),
         );
         for (const p of coursPointages) {

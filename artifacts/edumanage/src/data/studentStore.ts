@@ -8,7 +8,8 @@ import { genererDerogation, type PorteeDerogation } from "./derogationPaiementSt
 import { estAutorise } from "./communicationRolesStore";
 import { findClassePedagogique, fixerEffectifsClasses, getClasseById, getClasses, getSalleById, incrementClasseEffectif, upsertClasse } from "./structureStore";
 import { getOptionById, optionsDuNiveau, ueConcerneClasse } from "./optionNiveauStore";
-import { detectScheduleConflicts, type SeanceSlot } from "@/lib/scheduleUtils";
+import { detectScheduleConflicts, type ScheduleConflict, type SeanceSlot } from "@/lib/scheduleUtils";
+import { estSeancePayee, groupeSeance, seancesDuGroupe } from "@/lib/coursCommuns";
 import { getEvaluations } from "./evaluationStore";
 import { creerPointageDepuisCahier } from "./pointageStore";
 import { hashPassword, verifyPassword, isPasswordHashed } from "@/lib/passwordHash";
@@ -364,6 +365,10 @@ export interface SeanceRecord {
   profId?: string;
   type: string;
   annee: string;
+  /** Cours commun à plusieurs classes (même créneau, même salle, même professeur) : clé partagée
+   * par les séances du groupe (l'identifiant de la séance qui a créé le cours) ; vide sinon. Chaque
+   * classe garde sa séance, son cahier et ses heures ; le professeur n'est payé qu'une fois. */
+  seanceCommune?: string;
 }
 
 export interface ReleveRecord {
@@ -3046,6 +3051,9 @@ export interface NewSeancePayload {
   heureDebut: string;
   heureFin: string;
   type: string;
+  /** Cours commun : autres classes réunies sur ce créneau (même salle, même professeur), chacune
+   * avec son EC — le même, ou un EC déclaré commun avec lui. */
+  communAvec?: { classeId: string; ecId: string }[];
 }
 
 /** « lundi 21/09 à 08:00 » — date réelle du créneau (semaine + jour), au lieu du numéro de jour. */
@@ -3075,6 +3083,8 @@ function notifierChangementEdt(
   /** Création de créneau : regroupée (la construction d'un emploi du temps en crée des dizaines).
    * Modifications et annulations restent une notification chacune. */
   regroupement?: { groupe: string; etudiant: (nombre: number) => string; prof: (nombre: number) => string },
+  /** Faux pour les autres classes d'un cours commun : le professeur n'est prévenu qu'une fois. */
+  notifierProf = true,
 ) {
   // Avec Supabase, la base prévient elle-même les étudiants et les professeurs, quel que soit le
   // poste qui modifie l'emploi du temps.
@@ -3090,7 +3100,7 @@ function notifierChangementEdt(
       else pushNotification(u.id, messageEtudiant);
     }
   }
-  if (notifEdt.envoyerProfesseur) {
+  if (notifEdt.envoyerProfesseur && notifierProf) {
     const deja = new Set<string>();
     for (const p of [seance, ...autresProfs]) {
       const compte = compteProfDeSeance(p);
@@ -3109,53 +3119,100 @@ function cahierSoumisPourSeance(id: string): boolean {
   return store.cahiers.some((c) => c.seanceId === id && c.statut !== "brouillon");
 }
 
-export function addSeance(payload: NewSeancePayload): { seance?: SeanceRecord; conflicts: ReturnType<typeof detectScheduleConflicts> } {
-  const ec = getEcs().find((e) => e.id === payload.ecId);
-  const classe = getClasseById(payload.classeId);
-  const salle = getSalleById(payload.salleId);
-  const candidate: SeanceSlot = {
-    id: `se-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    ...payload,
-    ec: ec?.libelle,
-    classe: classe?.nom,
-    salle: salle?.nom,
-  };
-  const conflicts = detectScheduleConflicts(store.seances, candidate);
+/** Séances du cours commun de cette séance (elle comprise, la séance payée d'abord) ; elle seule
+ * pour une séance d'une seule classe. */
+export function getSeancesDuGroupe(seance: SeanceRecord): SeanceRecord[] {
+  return seancesDuGroupe(seance, store.seances);
+}
+
+/** Une classe ne rejoint une séance que sur le même EC ou un EC déclaré commun avec lui, et une
+ * seule fois. Renvoie le motif du refus, ou null. */
+function motifRefusPartenaire(ecPrincipal: string, classePrincipale: string, communAvec: { classeId: string; ecId: string }[]): string | null {
+  const ec = getEcs().find((e) => e.id === ecPrincipal);
+  const classes = new Set([classePrincipale]);
+  for (const p of communAvec) {
+    const classe = getClasseById(p.classeId);
+    const ecP = getEcs().find((e) => e.id === p.ecId);
+    if (!classe || !ecP) return "Classe ou EC du cours commun introuvable.";
+    if (classes.has(p.classeId)) return `La classe ${classe.nom} figure déjà dans ce cours.`;
+    classes.add(p.classeId);
+    if (p.ecId !== ecPrincipal && !(ec?.coursCommun && ecP.coursCommun === ec.coursCommun)) {
+      return `${ecP.libelle} (${classe.nom}) n'est pas déclaré commun avec ${ec?.libelle ?? "cet EC"}.`;
+    }
+  }
+  return null;
+}
+
+/** Conflits d'un groupe de séances placé sur un créneau : chaque classe contre le reste de
+ * l'emploi du temps (le groupe lui-même exclu), sans doublon (un cours commun déjà planifié ne
+ * compte qu'une fois). */
+function conflitsDuGroupe(candidats: SeanceSlot[], exclues: ReadonlySet<string>): ScheduleConflict[] {
+  const vus = new Set<string>();
+  const conflits: ScheduleConflict[] = [];
+  for (const c of candidats) {
+    for (const x of detectScheduleConflicts(store.seances, c, exclues)) {
+      const cible = store.seances.find((s) => s.id === x.seanceId);
+      const cle = `${x.type}-${cible ? groupeSeance(cible) : x.seanceId}`;
+      if (vus.has(cle)) continue;
+      vus.add(cle);
+      conflits.push(candidats.length > 1 && x.type === "classe" ? { ...x, label: `${c.classe ?? c.classeId} — ${x.label}` } : x);
+    }
+  }
+  return conflits;
+}
+
+export function addSeance(payload: NewSeancePayload): { seance?: SeanceRecord; seances?: SeanceRecord[]; conflicts: ReturnType<typeof detectScheduleConflicts> } {
+  const { communAvec = [], ...base } = payload;
+  const refus = motifRefusPartenaire(base.ecId, base.classeId, communAvec);
+  if (refus) return { conflicts: [{ type: "commun", seanceId: "", label: refus }] };
+  const salle = getSalleById(base.salleId);
+  const idPrincipal = `se-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const commun = communAvec.length > 0;
+  const membres = [{ classeId: base.classeId, ecId: base.ecId }, ...communAvec];
+  const seances: SeanceRecord[] = membres.map((m, i) => {
+    const ec = getEcs().find((e) => e.id === m.ecId);
+    const classe = getClasseById(m.classeId);
+    return {
+      id: i === 0 ? idPrincipal : `${idPrincipal}-${i}`,
+      ec: ec?.libelle ?? "",
+      ecId: m.ecId,
+      classe: classe?.nom ?? "",
+      classeId: m.classeId,
+      jour: base.jour,
+      semaineDu: base.semaineDu,
+      heureDebut: base.heureDebut,
+      heureFin: base.heureFin,
+      salle: salle?.nom ?? "",
+      salleId: base.salleId,
+      prof: base.prof,
+      profId: base.profId,
+      type: base.type,
+      annee: getAnneeActuelle(),
+      ...(commun ? { seanceCommune: idPrincipal } : {}),
+    };
+  });
+  const conflicts = conflitsDuGroupe(seances, new Set(seances.map((x) => x.id)));
   if (conflicts.length > 0) return { conflicts };
 
-  const seance: SeanceRecord = {
-    id: candidate.id,
-    ec: ec?.libelle ?? "",
-    ecId: payload.ecId,
-    classe: classe?.nom ?? "",
-    classeId: payload.classeId,
-    jour: payload.jour,
-    semaineDu: payload.semaineDu,
-    heureDebut: payload.heureDebut,
-    heureFin: payload.heureFin,
-    salle: salle?.nom ?? "",
-    salleId: payload.salleId,
-    prof: payload.prof,
-    profId: payload.profId,
-    type: payload.type,
-    annee: getAnneeActuelle(),
-  };
-  store.seances.push(seance);
-
-  notifierChangementEdt(
-    seance,
-    `Emploi du temps : ${seance.ec} le ${libelleCreneau(seance)} — ${seance.salle}`,
-    `Nouveau créneau : ${seance.ec} — ${seance.classe} — ${libelleCreneau(seance)} — ${seance.salle}`,
-    [],
-    {
-      groupe: "edt-nouveaux-creneaux",
-      etudiant: (nb) => `Emploi du temps : ${nb} nouveaux créneaux ajoutés — dernier : ${seance.ec} le ${libelleCreneau(seance)}`,
-      prof: (nb) => `${nb} nouveaux créneaux à votre emploi du temps — dernier : ${seance.ec} — ${seance.classe} — ${libelleCreneau(seance)}`,
-    },
-  );
+  store.seances.push(...seances);
+  const classes = seances.map((x) => x.classe).join(" + ");
+  seances.forEach((seance, i) => {
+    notifierChangementEdt(
+      seance,
+      `Emploi du temps : ${seance.ec} le ${libelleCreneau(seance)} — ${seance.salle}${commun ? ` (cours commun ${classes})` : ""}`,
+      `Nouveau créneau : ${seance.ec} — ${commun ? classes : seance.classe} — ${libelleCreneau(seance)} — ${seance.salle}`,
+      [],
+      {
+        groupe: "edt-nouveaux-creneaux",
+        etudiant: (nb) => `Emploi du temps : ${nb} nouveaux créneaux ajoutés — dernier : ${seance.ec} le ${libelleCreneau(seance)}`,
+        prof: (nb) => `${nb} nouveaux créneaux à votre emploi du temps — dernier : ${seance.ec} — ${commun ? classes : seance.classe} — ${libelleCreneau(seance)}`,
+      },
+      i === 0,
+    );
+  });
 
   persist();
-  return { seance, conflicts: [] };
+  return { seance: seances[0], seances, conflicts: [] };
 }
 
 export function updateSeancePosition(
@@ -3166,10 +3223,12 @@ export function updateSeancePosition(
 ): { ok: boolean; conflicts: ReturnType<typeof detectScheduleConflicts> } {
   const seance = store.seances.find((s) => s.id === id);
   if (!seance) return { ok: false, conflicts: [] };
+  // Un cours commun se déplace pour toutes ses classes à la fois.
+  const groupe = getSeancesDuGroupe(seance);
 
   // Un cahier de textes déjà soumis pour cette séance parle d'un jour/heure précis — la
   // déplacer casserait silencieusement ce lien (le cahier resterait daté de l'ancien créneau).
-  if (cahierSoumisPourSeance(id)) {
+  if (groupe.some((g) => cahierSoumisPourSeance(g.id))) {
     return {
       ok: false,
       conflicts: [{
@@ -3180,23 +3239,28 @@ export function updateSeancePosition(
     };
   }
 
-  const candidate: SeanceSlot = { ...seance, jour, heureDebut, heureFin };
-  const conflicts = detectScheduleConflicts(store.seances, candidate, id);
+  const conflicts = conflitsDuGroupe(groupe.map((g) => ({ ...g, jour, heureDebut, heureFin })), new Set(groupe.map((g) => g.id)));
   if (conflicts.length > 0) return { ok: false, conflicts };
 
-  const avant = libelleCreneau(seance);
-  const finAvant = seance.heureFin;
-  seance.jour = jour;
-  seance.heureDebut = heureDebut;
-  seance.heureFin = heureFin;
-  const apres = libelleCreneau(seance);
-  if (avant !== apres || finAvant !== heureFin) {
-    notifierChangementEdt(
-      seance,
-      `Cours déplacé : ${seance.ec} — ${avant} → ${apres} (${seance.heureDebut}–${seance.heureFin}) — ${seance.salle}`,
-      `Créneau déplacé : ${seance.ec} — ${seance.classe} — ${avant} → ${apres} — ${seance.salle}`,
-    );
-  }
+  groupe.forEach((membre, i) => {
+    const avant = libelleCreneau(membre);
+    const finAvant = membre.heureFin;
+    membre.jour = jour;
+    membre.heureDebut = heureDebut;
+    membre.heureFin = heureFin;
+    const apres = libelleCreneau(membre);
+    if (avant !== apres || finAvant !== heureFin) {
+      notifierChangementEdt(
+        membre,
+        `Cours déplacé : ${membre.ec} — ${avant} → ${apres} (${membre.heureDebut}–${membre.heureFin}) — ${membre.salle}`,
+        `Créneau déplacé : ${membre.ec} — ${groupe.map((g) => g.classe).join(" + ")} — ${avant} → ${apres} — ${membre.salle}`,
+        [],
+        undefined,
+        i === 0,
+      );
+    }
+  });
+  store.seances = [...store.seances];
   persist();
   return { ok: true, conflicts: [] };
 }
@@ -3213,7 +3277,8 @@ export interface ModifierSeancePayload {
 }
 
 /** Modifie une séance planifiée (date, horaire, salle, professeur, type) : mêmes contrôles de
- * conflit qu'à la création, et étudiants + professeur(s) prévenus de ce qui change. */
+ * conflit qu'à la création, et étudiants + professeur(s) prévenus de ce qui change. Un cours
+ * commun change pour toutes ses classes à la fois. */
 export function modifierSeance(
   id: string,
   patch: ModifierSeancePayload,
@@ -3221,12 +3286,12 @@ export function modifierSeance(
 ): { ok: boolean; conflicts: ReturnType<typeof detectScheduleConflicts> } {
   const seance = store.seances.find((s) => s.id === id);
   if (!seance) return { ok: false, conflicts: [] };
-  if (cahierSoumisPourSeance(id)) {
+  const groupe = getSeancesDuGroupe(seance);
+  if (groupe.some((g) => cahierSoumisPourSeance(g.id))) {
     return { ok: false, conflicts: [{ type: "cahier", seanceId: id, label: "Un cahier de textes a déjà été soumis pour cette séance — elle ne peut plus être modifiée" }] };
   }
   const salle = getSalleById(patch.salleId);
-  const candidate: SeanceSlot = { ...seance, ...patch, salle: salle?.nom };
-  const conflicts = detectScheduleConflicts(store.seances, candidate, id);
+  const conflicts = conflitsDuGroupe(groupe.map((g) => ({ ...g, ...patch, salle: salle?.nom })), new Set(groupe.map((g) => g.id)));
   if (conflicts.length > 0) return { ok: false, conflicts };
 
   const avant = { ...seance };
@@ -3236,7 +3301,7 @@ export function modifierSeance(
   }
   const changements: string[] = [];
   const creneauAvant = `${libelleCreneau(avant)}–${avant.heureFin}`;
-  Object.assign(seance, { ...patch, salle: salle?.nom ?? seance.salle });
+  for (const membre of groupe) Object.assign(membre, { ...patch, salle: salle?.nom ?? membre.salle });
   const creneauApres = `${libelleCreneau(seance)}–${seance.heureFin}`;
   if (creneauAvant !== creneauApres) changements.push(`${creneauAvant} → ${creneauApres}`);
   if (avant.salleId !== seance.salleId) changements.push(`salle ${avant.salle} → ${seance.salle}`);
@@ -3249,12 +3314,15 @@ export function modifierSeance(
   logAudit(acteurId, "modifier_seance", "seance", id, changements.join(" ; "));
   if (changements.length > 0) {
     const detail = changements.join(" ; ");
-    notifierChangementEdt(
-      seance,
-      `Cours modifié : ${seance.ec} — ${detail}`,
-      `Séance modifiée : ${seance.ec} — ${seance.classe} — ${detail}`,
+    const classes = groupe.map((g) => g.classe).join(" + ");
+    groupe.forEach((membre, i) => notifierChangementEdt(
+      membre,
+      `Cours modifié : ${membre.ec} — ${detail}`,
+      `Séance modifiée : ${membre.ec} — ${classes} — ${detail}`,
       changeProf ? [avant] : [],
-    );
+      undefined,
+      i === 0,
+    ));
   }
   persist();
   return { ok: true, conflicts: [] };
@@ -3262,31 +3330,64 @@ export function modifierSeance(
 
 /** Annule une séance planifiée : elle disparaît de l'emploi du temps et les étudiants comme le
  * professeur sont prévenus, avec le motif s'il est donné. Refusé si un cahier a déjà été soumis
- * (la séance a eu lieu). */
-export function annulerSeance(id: string, motif: string, acteurId: string): { ok: boolean; reason?: string } {
+ * (la séance a eu lieu). Un cours commun est annulé pour toutes ses classes, ou, avec
+ * `seulementCetteClasse`, pour cette classe seulement (les autres gardent le cours). */
+export function annulerSeance(
+  id: string,
+  motif: string,
+  acteurId: string,
+  options: { seulementCetteClasse?: boolean } = {},
+): { ok: boolean; reason?: string } {
   const seance = store.seances.find((s) => s.id === id);
   if (!seance) return { ok: false, reason: "Séance introuvable." };
-  if (cahierSoumisPourSeance(id)) return { ok: false, reason: "Un cahier de textes a déjà été soumis pour cette séance : elle a eu lieu et ne peut plus être annulée." };
-  // Brouillons de cahier de cette séance : ils n'ont plus d'objet.
-  store.cahiers = store.cahiers.filter((c) => c.seanceId !== id);
-  store.seances = store.seances.filter((s) => s.id !== id);
+  const groupe = getSeancesDuGroupe(seance);
+  const annulees = options.seulementCetteClasse ? [seance] : groupe;
+  // Un cours commun qui a eu lieu pour une classe a eu lieu pour toutes : le retirer à une seule
+  // changerait aussi la classe qui en est payée.
+  if (groupe.some((g) => cahierSoumisPourSeance(g.id))) return { ok: false, reason: "Un cahier de textes a déjà été soumis pour cette séance : elle a eu lieu et ne peut plus être annulée." };
+  const ids = new Set(annulees.map((g) => g.id));
+  // Les autres classes gardent le cours commun (même clé). La dernière restante redevient une
+  // séance ordinaire : ici tout de suite ; avec Supabase, la base le fait en retirant la séance
+  // (changer sa clé avant ce retrait l'opposerait à la séance encore enregistrée), puis on relit.
+  const restantes = groupe.filter((g) => !ids.has(g.id));
+  if (restantes.length === 1 && !modeSupabase) delete restantes[0].seanceCommune;
+  // Brouillons de cahier de ces séances : ils n'ont plus d'objet.
+  store.cahiers = store.cahiers.filter((c) => !ids.has(c.seanceId));
+  store.seances = store.seances.filter((s) => !ids.has(s.id));
   const suffixe = motif.trim() ? ` Motif : ${motif.trim()}.` : "";
-  notifierChangementEdt(
-    seance,
-    `Cours annulé : ${seance.ec} du ${libelleCreneau(seance)} — ${seance.salle}.${suffixe}`,
-    `Séance annulée : ${seance.ec} — ${seance.classe} — ${libelleCreneau(seance)}.${suffixe}`,
-  );
-  logAudit(acteurId, "annuler_seance", "seance", id, `${seance.ec} ${seance.classe} ${libelleCreneau(seance)}${suffixe}`);
+  annulees.forEach((membre, i) => notifierChangementEdt(
+    membre,
+    `Cours annulé : ${membre.ec} du ${libelleCreneau(membre)} — ${membre.salle}.${suffixe}`,
+    `Séance annulée : ${membre.ec} — ${annulees.map((g) => g.classe).join(" + ")} — ${libelleCreneau(membre)}.${suffixe}`,
+    [],
+    undefined,
+    i === 0,
+  ));
+  logAudit(acteurId, "annuler_seance", "seance", id, `${seance.ec} ${annulees.map((g) => g.classe).join(" + ")} ${libelleCreneau(seance)}${suffixe}`);
   persist();
+  if (restantes.length === 1 && modeSupabase) void rechargerTables(["seances"]);
   return { ok: true };
 }
 
 /** Duplique toutes les séances d'une semaine vers une autre — le point de départ du travail
  * hebdomadaire de l'administration (le vendredi, pour la semaine suivante) : on ne repart
- * jamais d'une grille vide, on copie la semaine précédente puis on ajuste. */
+ * jamais d'une grille vide, on copie la semaine précédente puis on ajuste. Les cours communs
+ * restent communs (avec une nouvelle clé par cours copié). */
 export function dupliquerSemaine(sourceSemaineDu: string, targetSemaineDu: string): number {
   const source = store.seances.filter((s) => s.semaineDu === sourceSemaineDu);
-  const copies = source.map((s) => ({ ...s, id: `se-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, semaineDu: targetSemaineDu }));
+  const nouveauxIds = new Map(source.map((s) => [s.id, `se-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`]));
+  // Chaque cours commun copié reçoit sa propre clé : l'identifiant de la copie de sa première séance.
+  const nouvellesCles = new Map<string, string>();
+  for (const s of [...source].sort((a, b) => (a.id < b.id ? -1 : 1))) {
+    if (s.seanceCommune && !nouvellesCles.has(s.seanceCommune)) nouvellesCles.set(s.seanceCommune, nouveauxIds.get(s.id)!);
+  }
+  const copies = source.map((s) => {
+    const cle = s.seanceCommune && source.some((o) => o.id !== s.id && o.seanceCommune === s.seanceCommune) ? nouvellesCles.get(s.seanceCommune) : undefined;
+    const copie: SeanceRecord = { ...s, id: nouveauxIds.get(s.id)!, semaineDu: targetSemaineDu };
+    if (cle) copie.seanceCommune = cle;
+    else delete copie.seanceCommune;
+    return copie;
+  });
   // Nouvelle référence de tableau : useSeances()/useSyncExternalStore compare par Object.is et
   // ne re-rend pas si un simple push() renvoie la même référence de tableau.
   store.seances = [...store.seances, ...copies];
@@ -3797,11 +3898,9 @@ function estCahierSecours(c: Pick<CahierSeanceRecord, "sujet" | "resume">): bool
   return !c.sujet && c.resume.startsWith("Assiduité saisie par l'administration");
 }
 
-export function submitCahierSeance(payload: CahierSubmitPayload): CahierSeanceRecord {
-  const seance = store.seances.find((s) => s.id === payload.seanceId);
-  if (!seance) throw new Error("Séance introuvable");
-
-  // Un cahier décrit la séance réellement tenue : à sa date, une seule fois, et jamais à l'avance.
+/** Un cahier décrit la séance réellement tenue : à sa date, une seule fois, et jamais à l'avance.
+ * Lève une erreur au motif lisible sinon. */
+function controlerCahier(seance: SeanceRecord, payload: Pick<CahierSubmitPayload, "seanceId" | "date" | "asDraft" | "etatSeance" | "cahierId">): void {
   const dateSeance = dateDeLaSeance(seance);
   const dateCahier = payload.date || dateSeance;
   const dateFr = (iso: string) => iso.split("-").reverse().join("/");
@@ -3817,8 +3916,14 @@ export function submitCahierSeance(payload: CahierSubmitPayload): CahierSeanceRe
     c.statut !== "brouillon" && c.statut !== "rejete" && !estCahierSecours(c),
   );
   if (dejaSoumis) {
-    throw new Error(`Un cahier a déjà été soumis pour cette séance le ${dateFr(dateCahier)} : ouvrez-le pour le modifier.`);
+    throw new Error(`Un cahier a déjà été soumis pour cette séance${seance.seanceCommune ? ` (${seance.classe})` : ""} le ${dateFr(dateCahier)} : ouvrez-le pour le modifier.`);
   }
+}
+
+export function submitCahierSeance(payload: CahierSubmitPayload): CahierSeanceRecord {
+  const seance = store.seances.find((s) => s.id === payload.seanceId);
+  if (!seance) throw new Error("Séance introuvable");
+  controlerCahier(seance, payload);
 
   const ec = getEcs().find((e) => e.id === seance.ecId);
   const ue = getUes().find((u) => u.id === ec?.ueId);
@@ -3903,28 +4008,75 @@ export function submitCahierSeance(payload: CahierSubmitPayload): CahierSeanceRe
   return normalizeCahier(base);
 }
 
-/** Renvoie le pointage créé automatiquement (séance réalisée validée), s'il y en a un. */
+export interface CahierCoursCommunPayload extends Omit<CahierSubmitPayload, "presences" | "cahierId"> {
+  /** Appel de chaque classe, par séance du cours commun. */
+  presencesParSeance: Record<string, CahierPresenceEntry[]>;
+  /** Cahier déjà commencé (brouillon, rejeté) de chaque classe. */
+  cahierIdsParSeance?: Record<string, string | undefined>;
+}
+
+/** Cours commun : un seul formulaire, un cahier par classe (même contenu, l'appel de la classe),
+ * pour que l'assiduité et les heures restent suivies classe par classe. Rien n'est enregistré si
+ * le cahier d'une des classes est refusé. */
+export function submitCahierCoursCommun(payload: CahierCoursCommunPayload): CahierSeanceRecord[] {
+  const seance = store.seances.find((s) => s.id === payload.seanceId);
+  if (!seance) throw new Error("Séance introuvable");
+  const { presencesParSeance, cahierIdsParSeance = {}, ...contenu } = payload;
+  const groupe = getSeancesDuGroupe(seance);
+  for (const membre of groupe) controlerCahier(membre, { ...contenu, seanceId: membre.id, cahierId: cahierIdsParSeance[membre.id] });
+  return groupe.map((membre) => submitCahierSeance({
+    ...contenu,
+    seanceId: membre.id,
+    presences: presencesParSeance[membre.id] ?? [],
+    cahierId: cahierIdsParSeance[membre.id],
+  }));
+}
+
+/** Cahiers des autres classes du même cours commun, à la même date, en attente de décision. */
+function cahiersFreres(row: CahierSeanceRecord): CahierSeanceRecord[] {
+  const seance = store.seances.find((x) => x.id === row.seanceId);
+  if (!seance?.seanceCommune) return [];
+  const ids = new Set(getSeancesDuGroupe(seance).map((g) => g.id).filter((sid) => sid !== row.seanceId));
+  return store.cahiers.filter((c) => ids.has(c.seanceId) && c.date === row.date && c.statut === "soumis" && !estCahierSecours(c));
+}
+
+/** Nombre de cahiers des autres classes du cours commun validés ou rejetés avec celui-ci. */
+export function nombreCahiersFreres(id: string): number {
+  const row = store.cahiers.find((c) => c.id === id);
+  return row ? cahiersFreres(row).length : 0;
+}
+
+/** Renvoie le pointage créé automatiquement (séance réalisée validée), s'il y en a un. Un cours
+ * commun est validé (ou rejeté) pour toutes ses classes à la fois ; le professeur n'est payé
+ * qu'une fois (séance de plus petit identifiant). */
 export function validateCahier(id: string, actorUserId: string, approve: boolean): { volumePointe: number } | undefined {
   const row = store.cahiers.find((c) => c.id === id);
   if (!row) return undefined;
-  row.statut = approve ? "valide" : "rejete";
-  row.validatedBy = actorUserId;
+  const freres = cahiersFreres(row);
+  for (const c of [row, ...freres]) {
+    c.statut = approve ? "valide" : "rejete";
+    c.validatedBy = actorUserId;
+  }
   const seance = store.seances.find((x) => x.id === row.seanceId);
   const profId = row.profId ?? seance?.profId;
   const teacher = compteProfDeSeance({ prof: row.prof, profId });
   if (modeSupabase) {
     // La base crée elle-même le pointage et prévient le professeur ; l'écran le reçoit juste après.
-    logAudit(actorUserId, approve ? "validate_cahier" : "reject_cahier", "cahier", id);
+    for (const c of [row, ...freres]) logAudit(actorUserId, approve ? "validate_cahier" : "reject_cahier", "cahier", c.id);
     persist();
     void rechargerApres("edumanage-pointages-v1");
     return approve && row.etatSeance === "realisee" && durationHours(row.heureDebut, row.heureFin) > 0
       ? { volumePointe: Math.round(durationHours(row.heureDebut, row.heureFin) * 100) / 100 }
       : undefined;
   }
-  // Séance réalisée et validée : le pointage est préparé, il ne reste qu'à le confirmer.
-  const pointage = approve && row.etatSeance === "realisee"
-    ? creerPointageDepuisCahier(row, profId ?? teacher?.linkedId ?? "")
-    : undefined;
+  // Séance réalisée et validée : le pointage est préparé, il ne reste qu'à le confirmer. Chaque
+  // classe compte ses heures ; une seule séance d'un cours commun est payée.
+  const pointerCahier = (c: CahierSeanceRecord) => {
+    const s = store.seances.find((x) => x.id === c.seanceId);
+    return creerPointageDepuisCahier({ ...c, remunere: s ? estSeancePayee(s, store.seances) : true }, c.profId ?? s?.profId ?? teacher?.linkedId ?? "");
+  };
+  const pointage = approve && row.etatSeance === "realisee" ? pointerCahier(row) : undefined;
+  if (approve) for (const c of freres) if (c.etatSeance === "realisee") pointerCahier(c);
   const dateFr = row.date.split("-").reverse().join("/");
   if (teacher) {
     pushNotification(
@@ -3934,7 +4086,7 @@ export function validateCahier(id: string, actorUserId: string, approve: boolean
         : `Cahier ${row.ec} du ${dateFr} rejeté — à corriger avant transmission au pointage`,
     );
   }
-  logAudit(actorUserId, approve ? "validate_cahier" : "reject_cahier", "cahier", id);
+  for (const c of [row, ...freres]) logAudit(actorUserId, approve ? "validate_cahier" : "reject_cahier", "cahier", c.id);
   persist();
   return pointage;
 }
