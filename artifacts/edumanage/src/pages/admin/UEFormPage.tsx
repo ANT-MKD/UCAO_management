@@ -9,6 +9,7 @@ import { useUes } from "@/hooks/useCurriculumStore";
 import { proposerCodeUe } from "@/lib/codesCurriculum";
 import { useCategoriesCours } from "@/hooks/useAcademicSettingsStore";
 import { RecordNotFound } from "@/components/admin/RecordNotFound";
+import { formatNote, lireNoteSaisie } from "@/lib/notes";
 
 const NON_OBLIGATOIRE = ["Libre", "Optionnelle"];
 
@@ -21,6 +22,8 @@ interface FormData {
   semestreId: string;
   type: string;
   description?: string;
+  /** Saisi à la française (« 8,5 ») ; vide : pas de seuil propre. */
+  seuilRepechage: string;
 }
 
 interface Props { id?: string; }
@@ -46,6 +49,7 @@ export default function UEFormPage({ id }: Props) {
           semestreId: SEMESTRES.find((s) => s.alias === existing.semestre && s.niveauId === NIVEAUX.find((n) => n.alias === existing.niveau && n.filiereId === existing.filiereId)?.id)?.id ?? "",
           type: existing.type,
           description: existing.description ?? "",
+          seuilRepechage: existing.seuilRepechage !== undefined ? formatNote(existing.seuilRepechage) : "",
         }
       : {
           code: "",
@@ -56,6 +60,7 @@ export default function UEFormPage({ id }: Props) {
           semestreId: "",
           type: categories[0]?.intitule ?? "Obligatoire",
           description: "",
+          seuilRepechage: "",
         },
   });
 
@@ -87,6 +92,7 @@ export default function UEFormPage({ id }: Props) {
         type: data.type,
         obligatoire: !NON_OBLIGATOIRE.includes(data.type),
         description: data.description,
+        seuilRepechage: lireNoteSaisie(data.seuilRepechage),
       },
       id,
     );
@@ -168,6 +174,25 @@ export default function UEFormPage({ id }: Props) {
                 {filteredSemestres.map((s) => <option key={s.id} value={s.id}>{s.nom} ({s.alias})</option>)}
               </select>
               {errors.semestreId && <p className="text-xs text-red-500 mt-1">{errors.semestreId.message}</p>}
+            </div>
+            <div>
+              <label htmlFor="u-e-form-champ-9" className="block text-xs font-medium text-muted-foreground mb-1.5">Seuil de repêchage (optionnel)</label>
+              <input
+                id="u-e-form-champ-9"
+                {...register("seuilRepechage", {
+                  validate: (v) => {
+                    if (!v.trim()) return true;
+                    const n = lireNoteSaisie(v);
+                    return (n !== undefined && n >= 0 && n <= 20) || "Une moyenne entre 0 et 20 (ex. 8,50)";
+                  },
+                })}
+                inputMode="decimal"
+                placeholder="ex. 8,50"
+                className={inputClass}
+                data-testid="ue-seuil-repechage"
+              />
+              <p className="text-[11px] text-muted-foreground mt-1">Moyenne d&apos;UE à partir de laquelle l&apos;écran « Repêchage d&apos;UE » propose les étudiants au jury.</p>
+              {errors.seuilRepechage && <p className="text-xs text-red-500 mt-1">{errors.seuilRepechage.message}</p>}
             </div>
             <div className="sm:col-span-2">
               <label htmlFor="u-e-form-champ-8" className="block text-xs font-medium text-muted-foreground mb-1.5">Description (optionnel)</label>
