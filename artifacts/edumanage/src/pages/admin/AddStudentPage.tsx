@@ -294,7 +294,7 @@ export default function AddStudentPage() {
           inscriptionUniquePayee: false,
           modeleFraisId: modeleFraisId || undefined,
           lieuNaissance: step1Data.lieuNaissance,
-          pays: step1Data.pays,
+          pays: step1Data.pays.trim(),
           nationalite: step1Data.nationalite,
           cni: step1Data.cni,
           adresse: step1Data.adresse,
@@ -437,12 +437,8 @@ export default function AddStudentPage() {
               <InputField label="Lieu de naissance *" error={form1.formState.errors.lieuNaissance?.message}>
                 <input aria-label="Dakar" {...form1.register("lieuNaissance", { required: "Lieu requis" })} className={inputClass} placeholder="Dakar" />
               </InputField>
-              <InputField label="Pays *">
-                <select {...form1.register("pays", { required: true })} className={inputClass}>
-                  {["Sénégal", "Mali", "Côte d'Ivoire", "Guinée", "Mauritanie", "Gambie"].map((p) => (
-                    <option key={p} value={p}>{p}</option>
-                  ))}
-                </select>
+              <InputField label="Pays *" error={form1.formState.errors.pays?.message}>
+                <input data-testid="etudiant-pays" {...form1.register("pays", { validate: (v) => v.trim() !== "" || "Pays requis" })} className={inputClass} placeholder="Sénégal" />
               </InputField>
               <InputField label="Nationalité *">
                 <input aria-label="Sénégalaise" {...form1.register("nationalite", { required: "Nationalité requise" })} className={inputClass} placeholder="Sénégalaise" />

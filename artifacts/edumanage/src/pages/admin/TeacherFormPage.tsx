@@ -101,7 +101,7 @@ export default function TeacherFormPage({ id }: Props) {
       email: data.email,
       sexe: data.sexe,
       dateNaissance: data.dateNaissance,
-      paysNaissance: data.paysNaissance,
+      paysNaissance: data.paysNaissance.trim(),
       lieuNaissance: data.lieuNaissance,
       nationalite: data.nationalite,
       cni: data.cni,
@@ -236,11 +236,8 @@ export default function TeacherFormPage({ id }: Props) {
               </div>
               <div>
                 <label htmlFor="teacher-form-champ-5" className="block text-xs font-medium text-muted-foreground mb-1.5">Pays de naissance *</label>
-                <select id="teacher-form-champ-5" {...register("paysNaissance", { required: true })} className={inputClass}>
-                  {["Sénégal", "Mali", "Côte d'Ivoire", "Guinée", "Mauritanie", "France", "Autre"].map((p) => (
-                    <option key={p} value={p}>{p}</option>
-                  ))}
-                </select>
+                <input id="teacher-form-champ-5" data-testid="enseignant-pays" {...register("paysNaissance", { validate: (v) => v.trim() !== "" || "Pays requis" })} placeholder="Sénégal" className={inputClass} />
+                {errors.paysNaissance && <p className="text-xs text-red-500 mt-1">{errors.paysNaissance.message}</p>}
               </div>
               <div>
                 <label htmlFor="teacher-form-champ-6" className="block text-xs font-medium text-muted-foreground mb-1.5">Lieu de naissance *</label>
