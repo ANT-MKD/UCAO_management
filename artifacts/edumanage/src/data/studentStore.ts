@@ -52,6 +52,15 @@ export interface EtudiantRecord {
   telTuteur?: string;
   photoDataUrl?: string;
   typeAdmission?: "nouveau" | "transfert";
+  /** Scolarité antérieure — nouveau bachelier : série et année du bac ; transfert : université,
+   * filière, niveau atteint et crédits validés ; dans les deux cas, le dernier établissement. */
+  serieBac?: string;
+  anneeBac?: number;
+  dernierEtablissement?: string;
+  universiteOrigine?: string;
+  filiereOrigine?: string;
+  niveauAtteint?: string;
+  creditsValides?: number;
   documentsFournis?: string[];
   /** Scan (base64) de chaque pièce d'inscription déposée par l'étudiant lui-même depuis "Mes
    * documents" — indexé par le même id que DOCUMENTS_INSCRIPTION/documentsFournis. Distinct de
@@ -710,10 +719,67 @@ export function clearAuthSession() {
   retirerStockage(AUTH_STORAGE_KEY);
 }
 
+/** Scolarité antérieure du dossier (baccalauréat ou transfert). */
+export const CHAMPS_SCOLARITE_ANTERIEURE = ["serieBac", "anneeBac", "dernierEtablissement", "universiteOrigine", "filiereOrigine",
+  "niveauAtteint", "creditsValides"] as const;
+
+export type ScolariteAnterieure = Pick<EtudiantRecord, (typeof CHAMPS_SCOLARITE_ANTERIEURE)[number]>;
+
+/** Saisie de la scolarité antérieure (formulaires : nombres en texte ou en nombre). */
+export interface SaisieScolariteAnterieure {
+  typeAdmission?: "nouveau" | "transfert" | "";
+  serieBac?: string;
+  anneeBac?: number | string;
+  dernierEtablissement?: string;
+  universiteOrigine?: string;
+  filiereOrigine?: string;
+  niveauAtteint?: string;
+  creditsValides?: number | string;
+}
+
+function texteBorne(valeur: string | undefined, max: number, libelle: string): string | undefined {
+  const t = (valeur ?? "").trim().replace(/\s+/g, " ");
+  if (!t) return undefined;
+  if (t.length > max) throw new Error(`${libelle} : ${max} caractères au plus.`);
+  return t;
+}
+
+function entierBorne(valeur: number | string | undefined, min: number, max: number, message: string): number | undefined {
+  if (valeur === undefined || valeur === "" || (typeof valeur === "number" && Number.isNaN(valeur))) return undefined;
+  const n = typeof valeur === "number" ? valeur : Number(String(valeur).trim());
+  if (!Number.isInteger(n) || n < min || n > max) throw new Error(message);
+  return n;
+}
+
+/** Scolarité antérieure vérifiée (mêmes bornes que la base) : un nouveau bachelier garde la série et
+ * l'année du bac, un transfert l'université, la filière, le niveau et les crédits ; les champs de
+ * l'autre type d'admission sont écartés, et rien n'est gardé sans type d'admission. */
+export function scolariteAnterieure(saisie: SaisieScolariteAnterieure): ScolariteAnterieure {
+  const type = saisie.typeAdmission;
+  if (type !== "nouveau" && type !== "transfert") return {};
+  const anneeMax = new Date().getFullYear();
+  const dernierEtablissement = texteBorne(saisie.dernierEtablissement, 200, "Dernier établissement");
+  if (type === "nouveau") {
+    return {
+      serieBac: texteBorne(saisie.serieBac, 40, "Série du bac"),
+      anneeBac: entierBorne(saisie.anneeBac, 1950, anneeMax, `Année du bac : entre 1950 et ${anneeMax}.`),
+      dernierEtablissement,
+    };
+  }
+  return {
+    universiteOrigine: texteBorne(saisie.universiteOrigine, 200, "Université d'origine"),
+    filiereOrigine: texteBorne(saisie.filiereOrigine, 200, "Filière précédente"),
+    niveauAtteint: texteBorne(saisie.niveauAtteint, 100, "Niveau atteint"),
+    creditsValides: entierBorne(saisie.creditsValides, 0, 600, "Crédits validés : un nombre entier entre 0 et 600."),
+    dernierEtablissement,
+  };
+}
+
 /** Champs du dossier personnel (table etudiants_dossiers) : lus par l'administration et par
  * l'étudiant lui-même. */
 const CHAMPS_DOSSIER_ETUDIANT = ["email", "telephone", "dateNaissance", "lieuNaissance", "pays", "nationalite", "cni", "adresse",
-  "nomTuteur", "telTuteur", "photoDataUrl", "typeAdmission", "documentsFournis", "inscriptionUniquePayee", "modeleFraisId", "motifBlocageId"] as const;
+  "nomTuteur", "telTuteur", "photoDataUrl", "typeAdmission", ...CHAMPS_SCOLARITE_ANTERIEURE, "documentsFournis", "inscriptionUniquePayee", "modeleFraisId",
+  "motifBlocageId"] as const;
 
 /** Fiches de la base (avec Supabase). Les soldes restent calculés par l'application jusqu'à la
  * partie Finances ; les effectifs des classes sont recomptés. */
@@ -1513,6 +1579,14 @@ export interface NewEtudiantPayload {
   telTuteur?: string;
   photoDataUrl?: string;
   typeAdmission?: "nouveau" | "transfert";
+  /** Scolarité antérieure telle que saisie (vérifiée par scolariteAnterieure). */
+  serieBac?: string;
+  anneeBac?: number | string;
+  dernierEtablissement?: string;
+  universiteOrigine?: string;
+  filiereOrigine?: string;
+  niveauAtteint?: string;
+  creditsValides?: number | string;
   documentsFournis?: string[];
   /** Mot de passe provisoire affiché à l'admin à l'inscription, à remettre à l'étudiant. Absent
    * (import Excel, conversion de devis) = compte inaccessible jusqu'à la remise d'un code PIN. */
@@ -1558,6 +1632,7 @@ export function registerNewEtudiant(payload: NewEtudiantPayload, matricule: stri
     telTuteur: payload.telTuteur,
     photoDataUrl: payload.photoDataUrl,
     typeAdmission: payload.typeAdmission,
+    ...scolariteAnterieure(payload),
     documentsFournis: payload.documentsFournis,
   };
 
@@ -1725,6 +1800,116 @@ export function modifierFicheEtudiant(etudiantId: string, payload: FicheEtudiant
   logAudit(acteurId, "modifier_fiche_etudiant", "etudiant", etudiantId, `${fiche.prenom} ${fiche.nom} (${etudiant.matricule}) — ${modifies.join(", ")}`);
   persist();
   return modifies;
+}
+
+/** Complément du dossier par l'administration (Compléter le dossier) : photo, type d'admission et
+ * scolarité antérieure, pièces remises au guichet (avec leur scan, facultatif). */
+export interface ComplementDossierPayload extends SaisieScolariteAnterieure {
+  /** Photo (data URL, ou chemin déjà enregistré) ; vide = pas de photo. */
+  photoDataUrl: string;
+  typeAdmission: "nouveau" | "transfert" | "";
+  /** Pièces fournies (identifiants de DOCUMENTS_INSCRIPTION). */
+  documentsFournis: string[];
+  /** Scan de chaque pièce fournie, facultatif (data URL, ou chemin déjà enregistré). */
+  documentsFichiers: Record<string, string>;
+}
+
+const PIECE_ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
+
+function memesListes(a: readonly string[], b: readonly string[]): boolean {
+  const x = [...new Set(a)].sort();
+  const y = [...new Set(b)].sort();
+  return x.length === y.length && x.every((v, i) => v === y[i]);
+}
+
+function memesFichiers(a: Record<string, string>, b: Record<string, string>): boolean {
+  const cles = Object.keys(a);
+  return cles.length === Object.keys(b).length && cles.every((k) => a[k] === b[k]);
+}
+
+/** Vérifie le complément d'un dossier et rend ce qu'il change, sans rien enregistrer : une pièce
+ * déposée par l'étudiant et pas encore vérifiée s'accepte ou se refuse dans le dossier (onglet
+ * Documents), pas ici ; une pièce décochée perd son scan. */
+export function preparerComplementDossier(
+  etudiantId: string,
+  payload: ComplementDossierPayload,
+  libelles: Readonly<Record<string, string>> = {},
+): { maj: Partial<EtudiantRecord>; modifies: string[] } {
+  const etudiant = store.etudiants.find((e) => e.id === etudiantId);
+  if (!etudiant) throw new Error("Fiche étudiant introuvable.");
+  if (payload.typeAdmission !== "" && payload.typeAdmission !== "nouveau" && payload.typeAdmission !== "transfert") {
+    throw new Error("Type d'admission : nouveau bachelier ou transfert.");
+  }
+  const scolarite = scolariteAnterieure(payload);
+  const fournis = [...new Set(payload.documentsFournis)];
+  const inconnue = fournis.find((id) => !PIECE_ID_RE.test(id));
+  if (inconnue !== undefined) throw new Error(`Pièce inconnue : ${inconnue}.`);
+  const dejaFournis = etudiant.documentsFournis ?? [];
+  const aVerifier = fournis.find((id) => !dejaFournis.includes(id) && etudiant.piecesEnVerification?.[id]);
+  if (aVerifier) {
+    throw new Error(`« ${libelles[aVerifier] ?? aVerifier} » a été déposée par l'étudiant : acceptez-la ou refusez-la dans l'onglet Documents du dossier.`);
+  }
+  const fichiers = Object.fromEntries(Object.entries(payload.documentsFichiers).filter(([id, f]) => fournis.includes(id) && !!f));
+
+  const modifies: string[] = [];
+  const maj: Partial<EtudiantRecord> = {};
+  const photo = payload.photoDataUrl || undefined;
+  if (photo !== (etudiant.photoDataUrl || undefined)) {
+    maj.photoDataUrl = photo;
+    modifies.push("photo");
+  }
+  const type = payload.typeAdmission || undefined;
+  if (type !== etudiant.typeAdmission) {
+    maj.typeAdmission = type;
+    modifies.push("type d'admission");
+  }
+  // Lu de la base, un champ vide revient en "" ou null : il vaut « absent ».
+  const valeur = (v: unknown) => (v === "" || v === null ? undefined : v);
+  if (CHAMPS_SCOLARITE_ANTERIEURE.some((c) => valeur(scolarite[c]) !== valeur(etudiant[c]))) {
+    for (const c of CHAMPS_SCOLARITE_ANTERIEURE) (maj as Record<string, unknown>)[c] = scolarite[c];
+    modifies.push("scolarité antérieure");
+  }
+  if (!memesListes(fournis, dejaFournis) || !memesFichiers(fichiers, etudiant.documentsFichiers ?? {})) {
+    maj.documentsFournis = fournis;
+    maj.documentsFichiers = fichiers;
+    // Une pièce reçue au guichet efface le refus d'un dépôt précédent.
+    const refusees = { ...(etudiant.piecesRefusees ?? {}) };
+    for (const id of fournis) delete refusees[id];
+    maj.piecesRefusees = refusees;
+    modifies.push("pièces");
+  }
+  return { maj, modifies };
+}
+
+/** Enregistre le complément du dossier ; rend ce qui a changé (photo, type d'admission,
+ * scolarité antérieure, pièces). */
+export function completerDossierEtudiant(
+  etudiantId: string,
+  payload: ComplementDossierPayload,
+  acteurId: string,
+  libelles: Readonly<Record<string, string>> = {},
+): string[] {
+  const { maj, modifies } = preparerComplementDossier(etudiantId, payload, libelles);
+  if (modifies.length === 0) return [];
+  store.etudiants = store.etudiants.map((e) => (e.id === etudiantId ? { ...e, ...maj } : e));
+  const e = store.etudiants.find((x) => x.id === etudiantId)!;
+  logAudit(acteurId, "completer_dossier_etudiant", "etudiant", etudiantId, `${e.prenom} ${e.nom} (${e.matricule}) — ${modifies.join(", ")}`);
+  persist();
+  return modifies;
+}
+
+/** Modèle de frais de l'étudiant pour son année (dossier et inscription de l'année). */
+export function definirModeleFraisEtudiant(etudiantId: string, modeleFraisId: string, intitule: string): void {
+  const etudiant = store.etudiants.find((e) => e.id === etudiantId);
+  if (!etudiant) throw new Error("Fiche étudiant introuvable.");
+  assertAnneeModifiable(etudiant.annee);
+  store.etudiants = store.etudiants.map((e) => (e.id === etudiantId ? { ...e, modeleFraisId } : e));
+  const ins = store.inscriptions.find((i) => i.etudiantId === etudiantId && i.annee === etudiant.annee);
+  if (ins) {
+    ins.modeleFraisId = modeleFraisId;
+    ins.modeleFrais = intitule;
+  }
+  persist();
 }
 
 /** Dépôt d'une pièce d'inscription par l'étudiant lui-même (portail, "Mes documents") : la pièce

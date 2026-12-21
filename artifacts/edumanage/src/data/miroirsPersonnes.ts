@@ -1,6 +1,7 @@
 import { enregistrerMiroir, partie } from "@/lib/miroirServeur";
 import { fusionnerDossiersEnseignants, getTeachers, remplacerEnseignants, type TeacherRecord } from "./teacherStore";
 import {
+  CHAMPS_SCOLARITE_ANTERIEURE,
   fusionnerDossiersEtudiants,
   getEtudiants,
   getInscriptions,
@@ -59,9 +60,11 @@ enregistrerMiroir({
     partie<EtudiantRecord>({
       table: "etudiants_dossiers",
       colonnes: ["id", "email", "telephone", "dateNaissance", "lieuNaissance", "pays", "nationalite", "cni", "adresse", "nomTuteur", "telTuteur",
-        "typeAdmission", "documentsFournis", "inscriptionUniquePayee", "modeleFraisId", "motifBlocageId", ["photoDataUrl", "photo_chemin"]],
+        "typeAdmission", ...CHAMPS_SCOLARITE_ANTERIEURE, "documentsFournis", "inscriptionUniquePayee", "modeleFraisId", "motifBlocageId",
+        ["photoDataUrl", "photo_chemin"]],
       defauts: { email: "", telephone: "", documentsFournis: [], inscriptionUniquePayee: false },
-      nulSiVide: ["typeAdmission", "modeleFraisId", "motifBlocageId"],
+      nulSiVide: ["typeAdmission", "serieBac", "dernierEtablissement", "universiteOrigine", "filiereOrigine", "niveauAtteint",
+        "modeleFraisId", "motifBlocageId"],
       fichiers: { photoDataUrl: { espace: "photos", dossier: (e) => `etudiants/${e.id}/` } },
       lire: getEtudiants,
       remplacer: fusionnerDossiersEtudiants,

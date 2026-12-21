@@ -345,6 +345,24 @@ export default function StudentDossierPage({ id }: StudentDossierPageProps) {
                   </div>
                 ))}
               </div>
+              <h3 className="font-bold text-foreground mt-6 mb-4" style={{ fontFamily: "Outfit, sans-serif" }}>Scolarité antérieure</h3>
+              <div className="space-y-3" data-testid="dossier-scolarite-anterieure">
+                {[
+                  { label: "Admission", value: student.typeAdmission === "nouveau" ? "Nouveau bachelier" : student.typeAdmission === "transfert" ? "Transfert (équivalence)" : "" },
+                  { label: "Bac", value: [student.serieBac, student.anneeBac].filter(Boolean).join(" — ") },
+                  { label: "Université d'origine", value: student.universiteOrigine },
+                  { label: "Filière précédente", value: student.filiereOrigine },
+                  { label: "Niveau atteint", value: student.niveauAtteint },
+                  { label: "Crédits validés", value: student.creditsValides !== undefined && student.creditsValides !== null ? `${student.creditsValides} ECTS` : "" },
+                  { label: "Dernier établissement", value: student.dernierEtablissement },
+                ].filter((f) => f.value).map((f) => (
+                  <div key={f.label} className="flex items-center gap-3 py-2 border-b border-border last:border-0">
+                    <span className="text-xs text-muted-foreground w-32 flex-shrink-0">{f.label}</span>
+                    <span className="text-sm text-foreground font-medium">{f.value}</span>
+                  </div>
+                ))}
+                {!student.typeAdmission && <p className="text-xs text-muted-foreground">Non renseignée — à compléter avec « Modifier ».</p>}
+              </div>
             </div>
           </div>
         )}

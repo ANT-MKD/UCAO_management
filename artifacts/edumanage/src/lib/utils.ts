@@ -8,11 +8,23 @@ export function cn(...inputs: ClassValue[]) {
 export const formatCFA = (n: number) =>
   new Intl.NumberFormat("fr-SN", { style: "currency", currency: "XOF", minimumFractionDigits: 0 }).format(n);
 
-export const formatDate = (d: string | Date) =>
-  new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long", year: "numeric" }).format(new Date(d));
+/** Date absente ou illisible (ex. date de naissance d'un étudiant importé sans cette colonne) :
+ * chaîne vide, au lieu de faire tomber la page. */
+function dateLisible(d: string | Date | null | undefined): Date | undefined {
+  if (d === null || d === undefined || d === "") return undefined;
+  const date = new Date(d);
+  return Number.isNaN(date.getTime()) ? undefined : date;
+}
 
-export const formatShortDate = (d: string | Date) =>
-  new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" }).format(new Date(d));
+export const formatDate = (d: string | Date | null | undefined) => {
+  const date = dateLisible(d);
+  return date ? new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long", year: "numeric" }).format(date) : "";
+};
+
+export const formatShortDate = (d: string | Date | null | undefined) => {
+  const date = dateLisible(d);
+  return date ? new Intl.DateTimeFormat("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" }).format(date) : "";
+};
 
 export const getMention = (avg: number): string => {
   if (avg >= 16) return "Très Bien";

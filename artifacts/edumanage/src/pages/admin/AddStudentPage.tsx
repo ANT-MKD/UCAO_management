@@ -9,7 +9,8 @@ import {
 import { PageHeader } from "@/components/admin/PageHeader";
 import { StatusBadge } from "@/components/admin/StatusBadge";
 import { FILIERES, NIVEAUX } from "@/data/mockData";
-import { registerNewEtudiant, registerPaiement, emettreQuittanceBrute, type EtudiantRecord } from "@/data/studentStore";
+import { registerNewEtudiant, scolariteAnterieure, type EtudiantRecord } from "@/data/studentStore";
+import { emettreFraisInscription, fraisDeLaGrille } from "@/data/fraisInscription";
 import { apercuMatricule, ouvrirCompteEtudiant, reserverMatricule, useApercuMatricule } from "@/data/inscriptionEtudiant";
 import { useClasses } from "@/hooks/useStructureStore";
 import { useAnneesAcademiques } from "@/hooks/useStudentStore";
@@ -235,7 +236,17 @@ export default function AddStudentPage() {
   };
 
   const handleStep1 = form1.handleSubmit((data) => { setStep1Data(data); setCurrentStep(2); });
-  const handleStep2 = form2.handleSubmit((data) => { setStep2Data(data); setCurrentStep(3); });
+  const handleStep2 = form2.handleSubmit((data) => {
+    // Mêmes bornes que la base : une saisie refusée l'est ici, avant de réserver le matricule.
+    try {
+      scolariteAnterieure(data);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Scolarité antérieure invalide.");
+      return;
+    }
+    setStep2Data(data);
+    setCurrentStep(3);
+  });
   const handleStep3 = form3.handleSubmit((data) => {
     ensureMatricule(data.filiereId, data.annee);
     setStep3Data(data);
@@ -302,6 +313,13 @@ export default function AddStudentPage() {
           telTuteur: step1Data.telTuteur,
           photoDataUrl: photoDataUrl || undefined,
           typeAdmission: step2Data?.typeAdmission,
+          serieBac: step2Data?.serieBac,
+          anneeBac: step2Data?.anneeBac,
+          dernierEtablissement: step2Data?.dernierEtablissement,
+          universiteOrigine: step2Data?.universiteOrigine,
+          filiereOrigine: step2Data?.filiereOrigine,
+          niveauAtteint: step2Data?.niveauAtteint,
+          creditsValides: step2Data?.creditsValides,
           documentsFournis: docsFournis,
           motDePasse: motDePasse || undefined,
         },
@@ -309,39 +327,16 @@ export default function AddStudentPage() {
       );
 
       // Ce qui est réglé maintenant (frais obligatoires + échéances cochées) : encaissé si
-      // "Payé", sinon simplement facturé (émis, non encaissé) comme les échéances restantes.
-      if (factureLignes.length > 0) {
-        if (paye) {
-          registerPaiement({
-            etudiantId: etudiant.id,
-            rubrique: "Facture d'inscription",
-            montant: montantSuggere,
-            moyen: step5Data.modePaiement,
-            reference: step5Data.numeroRecu,
-            date: step5Data.dateOperation,
-            statut: "paye",
-            lignes: factureLignes,
-            classeId: classeApres || undefined,
-            recordOnly: true,
-          });
-        } else {
-          emettreQuittanceBrute({
-            etudiantId: etudiant.id,
-            date: step5Data.dateOperation,
-            lignes: factureLignes,
-            reference: step5Data.numeroRecu || `Facture inscription ${finalMatricule}`,
-          });
-        }
-      }
-
-      // Échéances non cochées : facturées à leur date d'échéance, à régler plus tard.
-      for (const e of echeancesRestantes) {
-        emettreQuittanceBrute({
+      // "Payé", sinon simplement facturé ; les échéances non cochées sont facturées à leur date.
+      const frais = fraisDeLaGrille(step3Data.filiereId, niveau?.alias ?? "", step3Data.annee, modeleFraisId);
+      if (frais) {
+        emettreFraisInscription({
           etudiantId: etudiant.id,
-          date: e.date,
-          dateLimite: e.date,
-          lignes: [{ label: `${e.ligne.intitule} — Échéance ${e.index}/${nbEcheancesEffectif(e.ligne)}`, montant: e.montant }],
-          reference: `${e.ligne.intitule} — Échéance ${e.index}/${nbEcheancesEffectif(e.ligne)}`,
+          frais,
+          regleesMaintenant: selectedEcheanceIds,
+          dateOperation: step5Data.dateOperation,
+          reglement: paye ? { date: step5Data.dateOperation, moyen: step5Data.modePaiement, reference: step5Data.numeroRecu, classeId: classeApres } : undefined,
+          referenceFacture: step5Data.numeroRecu || `Facture inscription ${finalMatricule}`,
         });
       }
     } catch (err) {
