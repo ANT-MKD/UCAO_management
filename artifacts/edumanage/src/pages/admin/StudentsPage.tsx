@@ -4,7 +4,7 @@ import { Plus, Eye, Pencil, Download, Upload, FileSpreadsheet, Users, AlertTrian
 import { toast } from "sonner";
 import { PageHeader } from "@/components/admin/PageHeader";
 import { KPICard } from "@/components/admin/KPICard";
-import { DataTable, Column } from "@/components/admin/DataTable";
+import { DataTable, Column, filtrerParRecherche } from "@/components/admin/DataTable";
 import { StatusBadge } from "@/components/admin/StatusBadge";
 import { UserAvatar } from "@/components/admin/UserAvatar";
 import { FILIERES } from "@/data/mockData";
@@ -123,6 +123,9 @@ export default function StudentsPage() {
       return true;
     });
   }, [etudiants, filiereFilter, statutFilter, anneeFilter, impayesOnly, sexeFilter, classeFilter, niveauFilter]);
+  // Recherche du tableau, tenue ici pour que l'export retienne les mêmes lignes que l'écran.
+  const [recherche, setRecherche] = useState("");
+  const listeAffichee = useMemo(() => filtrerParRecherche(filteredData, recherche), [filteredData, recherche]);
 
   const impayés = etudiants.filter((e) => e.soldeDu > 0).length;
 
@@ -377,7 +380,7 @@ export default function StudentsPage() {
               <Upload size={13} /> Importer
               <input ref={importInputRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={(e) => handleImportFile(e.target.files?.[0])} data-testid="student-import-input" />
             </label>
-            <button onClick={() => void exporter(filteredData)} className="flex items-center gap-1.5 px-3 py-2 border border-border rounded-xl text-xs hover:bg-muted transition-colors text-muted-foreground" title="Exporter la liste affichée (une feuille par classe)" data-testid="student-export">
+            <button onClick={() => void exporter(listeAffichee)} className="flex items-center gap-1.5 px-3 py-2 border border-border rounded-xl text-xs hover:bg-muted transition-colors text-muted-foreground" title="Exporter la liste affichée (une feuille par classe)" data-testid="student-export">
               <Download size={13} /> Exporter
             </button>
             <button
@@ -427,6 +430,8 @@ export default function StudentsPage() {
         columns={columns as unknown as Column<Record<string, unknown>>[]}
         data={filteredData as unknown as Record<string, unknown>[]}
         searchable
+        search={recherche}
+        onSearchChange={setRecherche}
         searchPlaceholder="Rechercher par nom, matricule, email..."
         onRowClick={(r) => setLocation(`/admin/students/${(r as unknown as Etudiant).id}`)}
         filterPanel={filterPanel}

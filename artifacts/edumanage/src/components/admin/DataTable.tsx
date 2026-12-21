@@ -11,12 +11,24 @@ export interface Column<T> {
   className?: string;
 }
 
+/** La recherche du tableau : une ligne est gardée si l'une de ses valeurs contient le texte (sans
+ * tenir compte de la casse). Exportée pour qu'un export de « la liste affichée » retienne exactement
+ * les mêmes lignes que le tableau. */
+export function filtrerParRecherche<T extends object>(rows: T[], recherche: string): T[] {
+  if (!recherche) return rows;
+  const q = recherche.toLowerCase();
+  return rows.filter((row) => Object.values(row).some((v) => String(v).toLowerCase().includes(q)));
+}
+
 interface DataTableProps<T extends Record<string, unknown>> {
   columns: Column<T>[];
   data: T[];
   loading?: boolean;
   searchable?: boolean;
   searchPlaceholder?: string;
+  /** Recherche tenue par la page (avec onSearchChange), pour qu'elle serve aussi à l'export. */
+  search?: string;
+  onSearchChange?: (value: string) => void;
   onRowClick?: (row: T) => void;
   pageSize?: number;
   headerActions?: React.ReactNode;
@@ -42,6 +54,8 @@ export function DataTable<T extends Record<string, unknown>>({
   loading = false,
   searchable = false,
   searchPlaceholder = "Rechercher...",
+  search: searchControle,
+  onSearchChange,
   onRowClick,
   pageSize: defaultPageSize = 10,
   headerActions,
@@ -56,7 +70,8 @@ export function DataTable<T extends Record<string, unknown>>({
   renderBulkActions,
 }: DataTableProps<T>) {
   const selectionEnabled = selectable && !!getRowId && !!selectedIds && !!onSelectionChange;
-  const [search, setSearch] = useState("");
+  const [searchInterne, setSearchInterne] = useState("");
+  const search = searchControle ?? searchInterne;
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(defaultPageSize);
   const [sortKey, setSortKey] = useState<string | null>(null);
@@ -64,13 +79,7 @@ export function DataTable<T extends Record<string, unknown>>({
   const [showFilters, setShowFilters] = useState(false);
 
   const filtered = useMemo(() => {
-    let rows = [...data];
-    if (search) {
-      const q = search.toLowerCase();
-      rows = rows.filter((row) =>
-        Object.values(row).some((v) => String(v).toLowerCase().includes(q))
-      );
-    }
+    const rows = [...filtrerParRecherche(data, search)];
     if (sortKey) {
       rows.sort((a, b) => {
         const av = String(a[sortKey] ?? "");
@@ -96,7 +105,11 @@ export function DataTable<T extends Record<string, unknown>>({
     setPage(1);
   };
 
-  const handleSearch = (val: string) => { setSearch(val); setPage(1); };
+  const handleSearch = (val: string) => {
+    if (searchControle === undefined) setSearchInterne(val);
+    onSearchChange?.(val);
+    setPage(1);
+  };
   const handlePageSize = (val: number) => { setPageSize(val); setPage(1); };
 
   // Page number pills
