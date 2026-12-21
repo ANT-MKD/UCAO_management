@@ -1,5 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
+import * as XLSX from "xlsx";
 import { MOT_DE_PASSE_ADMIN, preparerEtablissement } from "../fixtures/etablissement";
+
+describe("lecture des fichiers Excel importés", () => {
+  it("SheetJS est une version corrigée (0.20.2 ou plus), pas la 0.18.5 de npm", () => {
+    // Les fichiers importés viennent de l'extérieur. SheetJS 0.18.5, la dernière version publiée sur
+    // npm, est exposée à une pollution de prototype (CVE-2023-30533, corrigée en 0.19.3) et à un déni
+    // de service par expression régulière (corrigé en 0.20.2). Les versions corrigées ne sont publiées
+    // que sur cdn.sheetjs.com : un « pnpm add xlsx » ramènerait la 0.18.5.
+    const [majeure, mineure, correctif] = XLSX.version.split(".").map(Number);
+    expect([majeure, mineure, correctif].every(Number.isInteger)).toBe(true);
+    expect(majeure * 1_000_000 + mineure * 1_000 + correctif).toBeGreaterThanOrEqual(20_002);
+  });
+});
 
 describe("installation et connexion", () => {
   it("ne s'installe qu'une seule fois, et plus aucun compte par défaut", async () => {
