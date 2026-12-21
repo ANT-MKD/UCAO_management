@@ -9,6 +9,9 @@ export interface ClassePedagogiqueRecord {
   filiereId: string;
   niveau: string;
   niveauId: string;
+  /** Option du niveau (MO, RH en L3 Sciences de Gestion) : obligatoire quand le niveau a des
+   * options, absente sinon. La classe ne suit que le tronc commun et les UE de son option. */
+  optionId?: string;
   inscrits: number;
   max: number;
   delegue: string;
@@ -176,9 +179,11 @@ export function getSalleById(id: string) {
   return store.salles.find((s) => s.id === id);
 }
 
-export function findClassePedagogique(filiereId: string, niveau: string, annee: string) {
+/** Classe d'un niveau pour une année : une seule par niveau, ou une par option quand le niveau a
+ * des options (sans option demandée, seule une classe sans option répond). */
+export function findClassePedagogique(filiereId: string, niveau: string, annee: string, optionId?: string) {
   return store.classes.find(
-    (c) => c.filiereId === filiereId && c.niveau === niveau && c.annee === annee,
+    (c) => c.filiereId === filiereId && c.niveau === niveau && c.annee === annee && (c.optionId ?? "") === (optionId ?? ""),
   );
 }
 
@@ -186,6 +191,7 @@ export interface ClassePayload {
   nom: string;
   filiereId: string;
   niveauId: string;
+  optionId?: string;
   max: number;
   annee: string;
   delegue?: string;
@@ -201,6 +207,7 @@ export function upsertClasse(payload: ClassePayload, id?: string): ClassePedagog
     filiereId: payload.filiereId,
     niveau: niveau?.alias ?? "",
     niveauId: payload.niveauId,
+    optionId: payload.optionId || undefined,
     max: payload.max,
     annee: payload.annee,
     delegue: payload.delegue ?? "",

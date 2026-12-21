@@ -19,6 +19,7 @@ import { useTypesEvaluation } from "@/hooks/useTypeEvaluationStore";
 import { useAuth } from "@/contexts/AuthContext";
 import { verifierSuppressionEvaluation, supprimerEvaluation } from "@/data/suppressionReferentiel";
 import { cn } from "@/lib/utils";
+import { ueConcerneClasse } from "@/data/optionNiveauStore";
 
 const inputClass = "w-full px-3 py-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-primary/30";
 
@@ -86,7 +87,7 @@ export default function PoidsEvaluationPage() {
 
   const coursDisponiblesModal = ecs.filter((ec) => {
     const ue = ues.find((u) => u.id === ec.ueId);
-    return !!ue && !!classeObj && ue.filiereId === classeObj.filiereId && ue.niveau === classeObj.niveau;
+    return !!ue && !!classeObj && ue.filiereId === classeObj.filiereId && ue.niveau === classeObj.niveau && ueConcerneClasse(ue, classeObj);
   });
 
   const handleModalCoursChange = (value: string) => {

@@ -10,6 +10,7 @@ import { useEvaluations } from "@/hooks/useEvaluationStore";
 import type { EvaluationRecord } from "@/data/evaluationStore";
 import { cn, formatDate } from "@/lib/utils";
 import { formatNote } from "@/lib/notes";
+import { ueDansLaClasse } from "@/data/optionNiveauStore";
 
 const inputClass = "w-full px-3 py-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-primary/30";
 
@@ -45,7 +46,7 @@ export default function DevoirsListPage() {
   const semestresDisponibles = SEMESTRES.filter((s) => s.filiere === filiere?.code && s.niveau === niveau?.alias);
   const coursDisponibles = ecs.filter((ec) => {
     const ue = ues.find((u) => u.id === ec.ueId);
-    return !!ue && ue.filiereId === filiereId && ue.niveau === niveau?.alias && ue.semestre === semestre?.alias;
+    return !!ue && ue.filiereId === filiereId && ue.niveau === niveau?.alias && ue.semestre === semestre?.alias && ueDansLaClasse(ue, classeId);
   });
 
   const handleFiliereChange = (value: string) => {

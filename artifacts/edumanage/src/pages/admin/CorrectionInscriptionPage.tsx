@@ -12,6 +12,8 @@ import { registerInscriptionCorrection } from "@/data/studentStore";
 import type { EtudiantRecord } from "@/data/studentStore";
 import { useAuth } from "@/contexts/AuthContext";
 import { cn } from "@/lib/utils";
+import { getOptionById, optionsDuNiveau } from "@/data/optionNiveauStore";
+import { useOptionsNiveau } from "@/hooks/useOptionNiveauStore";
 
 const inputClass = "w-full px-3 py-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-primary/30";
 
@@ -29,6 +31,9 @@ export default function CorrectionInscriptionPage() {
   const [niveauId, setNiveauId] = useState("");
   const [annee, setAnnee] = useState("");
   const [specialite, setSpecialite] = useState("");
+  // Niveau à options (L3 Sciences de Gestion) : changer d'option = changer de classe, tracé ici.
+  const [optionId, setOptionId] = useState("");
+  useOptionsNiveau();
   const [modeleFraisId, setModeleFraisId] = useState("");
   const [motif, setMotif] = useState("");
   const [saving, setSaving] = useState(false);
@@ -51,16 +56,21 @@ export default function CorrectionInscriptionPage() {
     setNiveauId(niveauActuel?.id ?? "");
     setAnnee(stu.annee);
     setSpecialite(derniere?.specialite ?? "");
+    setOptionId(classes.find((c) => c.id === stu.classeId)?.optionId ?? "");
     setModeleFraisId(derniere?.modeleFraisId ?? "");
   };
 
   const niveauxFiliere = useMemo(() => NIVEAUX.filter((n) => n.filiereId === filiereId), [filiereId]);
   const niveau = NIVEAUX.find((n) => n.id === niveauId);
+  const optionsNiveau = optionsDuNiveau(niveauId);
+  const optionChoisie = optionsNiveau.find((o) => o.id === optionId);
 
-  const peutSoumettre = !!selectedStudent && !!filiereId && !!niveauId && !!annee && motif.trim().length > 0;
+  const peutSoumettre = !!selectedStudent && !!filiereId && !!niveauId && !!annee && motif.trim().length > 0
+    && (optionsNiveau.length === 0 || !!optionChoisie);
 
   const resolveClasseId = (): string | undefined => {
-    const dispo = classes.filter((c) => c.filiereId === filiereId && c.niveau === niveau?.alias && c.annee === annee && !c.cloturee);
+    const dispo = classes.filter((c) => c.filiereId === filiereId && c.niveau === niveau?.alias && c.annee === annee && !c.cloturee
+      && (c.optionId ?? "") === (optionChoisie?.id ?? ""));
     if (dispo.length === 0) return undefined;
     return [...dispo].sort((a, b) => (b.max - b.inscrits) - (a.max - a.inscrits))[0].id;
   };
@@ -69,7 +79,7 @@ export default function CorrectionInscriptionPage() {
     if (!selectedStudent || !peutSoumettre || !niveau) return;
     const classeId = resolveClasseId();
     if (!classeId) {
-      toast.error(`Aucune classe pédagogique disponible pour ${niveau.alias} en ${annee} dans cette filière.`);
+      toast.error(`Aucune classe pédagogique disponible pour ${niveau.alias}${optionChoisie ? ` option ${optionChoisie.code}` : ""} en ${annee} dans cette filière.`);
       return;
     }
     const classeResolue = classes.find((c) => c.id === classeId);
@@ -85,7 +95,8 @@ export default function CorrectionInscriptionPage() {
           niveau: niveau.alias,
           statut: selectedStudent.statut,
           soldeDu: selectedStudent.soldeDu,
-          specialite: specialite.trim() || undefined,
+          // Niveau à options : la spécialité est l'intitulé de l'option de la classe.
+          specialite: optionChoisie ? optionChoisie.intitule : specialite.trim() || undefined,
           modeleFraisId: modele?.id,
           modeleFrais: modele?.intitule,
           effectuePar: currentUser?.name ?? "Administration",
@@ -124,7 +135,7 @@ export default function CorrectionInscriptionPage() {
                 <div className="font-medium text-foreground text-sm">{selectedStudent.matricule} — {selectedStudent.prenom} {selectedStudent.nom}</div>
                 <div className="text-xs text-muted-foreground">{selectedStudent.telephone}</div>
               </div>
-              <button onClick={() => { setSelectedStudent(null); setFiliereId(""); setNiveauId(""); setAnnee(""); setSpecialite(""); setModeleFraisId(""); setMotif(""); }} className="text-xs text-primary hover:underline ml-2">Changer</button>
+              <button onClick={() => { setSelectedStudent(null); setFiliereId(""); setNiveauId(""); setAnnee(""); setSpecialite(""); setOptionId(""); setModeleFraisId(""); setMotif(""); }} className="text-xs text-primary hover:underline ml-2">Changer</button>
             </div>
           ) : (
             <>
@@ -167,7 +178,7 @@ export default function CorrectionInscriptionPage() {
               <p className="text-xs font-semibold text-foreground uppercase tracking-wide">Nouvelle fiche d&apos;inscription</p>
               <div>
                 <label htmlFor="correction-inscription-champ-1" className="block text-xs font-medium text-muted-foreground mb-1.5">Filière *</label>
-                <select id="correction-inscription-champ-1" value={filiereId} onChange={(e) => { setFiliereId(e.target.value); setNiveauId(""); }} className={inputClass} data-testid="correction-inscription-filiere">
+                <select id="correction-inscription-champ-1" value={filiereId} onChange={(e) => { setFiliereId(e.target.value); setNiveauId(""); setOptionId(""); }} className={inputClass} data-testid="correction-inscription-filiere">
                   <option value="">Sélectionner</option>
                   {FILIERES.filter((f) => f.statut === "actif").map((f) => <option key={f.id} value={f.id}>{f.code} — {f.nom}</option>)}
                 </select>
@@ -182,17 +193,30 @@ export default function CorrectionInscriptionPage() {
                 </div>
                 <div>
                   <label htmlFor="correction-inscription-champ-3" className="block text-xs font-medium text-muted-foreground mb-1.5">Niveau *</label>
-                  <select id="correction-inscription-champ-3" value={niveauId} onChange={(e) => setNiveauId(e.target.value)} disabled={!filiereId} className={cn(inputClass, "disabled:opacity-50")} data-testid="correction-inscription-niveau">
+                  <select id="correction-inscription-champ-3" value={niveauId} onChange={(e) => { setNiveauId(e.target.value); setOptionId(""); }} disabled={!filiereId} className={cn(inputClass, "disabled:opacity-50")} data-testid="correction-inscription-niveau">
                     <option value="">Sélectionner</option>
                     {niveauxFiliere.map((n) => <option key={n.id} value={n.id}>{n.nom} ({n.alias})</option>)}
                   </select>
                 </div>
               </div>
               <div className="grid sm:grid-cols-2 gap-4">
-                <div>
-                  <label htmlFor="correction-inscription-champ-4" className="block text-xs font-medium text-muted-foreground mb-1.5">Spécialité</label>
-                  <input id="correction-inscription-champ-4" value={specialite} onChange={(e) => setSpecialite(e.target.value)} placeholder="Optionnel" className={inputClass} data-testid="correction-inscription-specialite" />
-                </div>
+                {optionsNiveau.length > 0 ? (
+                  <div>
+                    <label htmlFor="correction-inscription-option" className="block text-xs font-medium text-muted-foreground mb-1.5">Option (spécialité) *</label>
+                    <select id="correction-inscription-option" value={optionId} onChange={(e) => setOptionId(e.target.value)} className={inputClass} data-testid="correction-inscription-option">
+                      <option value="">Sélectionner</option>
+                      {optionsNiveau.map((o) => <option key={o.id} value={o.id}>{o.code} — {o.intitule}</option>)}
+                    </select>
+                    {selectedStudent && getOptionById(classes.find((c) => c.id === selectedStudent.classeId)?.optionId) && optionChoisie && optionChoisie.id !== classes.find((c) => c.id === selectedStudent.classeId)?.optionId && (
+                      <p className="text-[11px] text-amber-700 dark:text-amber-300 mt-1">Changement d&apos;option : l&apos;étudiant passe dans la classe {optionChoisie.code} (motif conservé dans l&apos;historique).</p>
+                    )}
+                  </div>
+                ) : (
+                  <div>
+                    <label htmlFor="correction-inscription-champ-4" className="block text-xs font-medium text-muted-foreground mb-1.5">Spécialité</label>
+                    <input id="correction-inscription-champ-4" value={specialite} onChange={(e) => setSpecialite(e.target.value)} placeholder="Optionnel" className={inputClass} data-testid="correction-inscription-specialite" />
+                  </div>
+                )}
                 <div>
                   <label htmlFor="correction-inscription-champ-5" className="block text-xs font-medium text-muted-foreground mb-1.5">Modèle de frais</label>
                   <select id="correction-inscription-champ-5" value={modeleFraisId} onChange={(e) => setModeleFraisId(e.target.value)} className={inputClass} data-testid="correction-inscription-modele-frais">

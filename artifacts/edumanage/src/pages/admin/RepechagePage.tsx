@@ -16,6 +16,7 @@ import { recalculerLigneDeliberation } from "@/data/deliberationStore";
 import { candidatsRepechage, juryDeLaSession, repecherEtudiants, seuilRepechageEffectif, type CandidatRepechage, type PointsModule } from "@/data/repechageEngine";
 import { formatNote, lireNoteSaisie } from "@/lib/notes";
 import { cn } from "@/lib/utils";
+import { ueConcerneClasse } from "@/data/optionNiveauStore";
 
 const inputClass = "w-full px-3 py-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-50";
 const labelClass = "block text-xs font-medium text-muted-foreground mb-1.5";
@@ -84,8 +85,8 @@ export default function RepechagePage() {
     [filiere, niveau],
   );
   const uesDisponibles = useMemo(
-    () => ues.filter((u) => u.filiereId === filiereId && u.niveau === niveau?.alias && u.semestre === semestre?.alias),
-    [ues, filiereId, niveau, semestre],
+    () => ues.filter((u) => u.filiereId === filiereId && u.niveau === niveau?.alias && u.semestre === semestre?.alias && ueConcerneClasse(u, classe)),
+    [ues, filiereId, niveau, semestre, classe],
   );
   const ueChoisie = ues.find((u) => u.id === ueId);
   const seuilLu = lireNoteSaisie(seuilSaisi);

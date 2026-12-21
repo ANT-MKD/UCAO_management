@@ -130,12 +130,13 @@ export default function AnneesAcademiquesPage() {
   const handleOuvrirAnnee = (id: string) => {
     setPromoting(id);
     setTimeout(() => {
-      const { count, nextLabel, classesCreated, enAttente, exclus } = ouvrirAnneeSuivante(id, resoudreDecisionAnnuelle);
+      const { count, nextLabel, classesCreated, enAttente, exclus, optionAChoisir } = ouvrirAnneeSuivante(id, resoudreDecisionAnnuelle);
       setPromoting(null);
       const details: string[] = [];
       if (classesCreated > 0) details.push(`${classesCreated} classe${classesCreated > 1 ? "s" : ""} créée${classesCreated > 1 ? "s" : ""}`);
       if (enAttente > 0) details.push(`${enAttente} en attente de délibération (à traiter via Réinscription une fois le jury statué)`);
       if (exclus > 0) details.push(`${exclus} exclu${exclus > 1 ? "s" : ""} (aucune préinscription créée)`);
+      if (optionAChoisir > 0) details.push(`${optionAChoisir} à inscrire dans une option (MO, RH…) via Réinscription`);
       const suffixe = details.length > 0 ? ` — ${details.join(", ")}` : "";
       setDoneMsg(`Année ${nextLabel} ouverte : ${count} préinscription${count > 1 ? "s" : ""} créée${count > 1 ? "s" : ""}${suffixe}`);
       setTimeout(() => setDoneMsg(""), 8000);

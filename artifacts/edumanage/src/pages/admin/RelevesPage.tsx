@@ -29,6 +29,8 @@ import { getSignatureConfig } from "@/data/signatureConfigStore";
 import { estActionInterdite } from "@/data/motifBlocageStore";
 import { formatDate, cn } from "@/lib/utils";
 import { formatNote } from "@/lib/notes";
+import { getOptionById } from "@/data/optionNiveauStore";
+import { getClasseById } from "@/data/structureStore";
 
 type ReleverEntry = ReleveRecord;
 
@@ -159,7 +161,11 @@ export function resolveBulletin(entry: ReleverEntry, etudiants: EtudiantRecord[]
     const ref = uesReferentiel.find((r) => r.id === u.id);
     return [u.id, !ref || ref.obligatoire ? "Obligatoire" : (ref.type?.trim() || "Optionnelle")];
   }));
-  const specialite = getInscriptionsByEtudiant(etudiant.id).find((i) => i.annee === anneeReleve)?.specialite?.trim() || undefined;
+  // Spécialité de l'inscription de l'année ; à défaut, l'option de la classe (L3 Sciences de
+  // Gestion : « MANAGEMENT DES ORGANISATIONS »).
+  const specialite = getInscriptionsByEtudiant(etudiant.id).find((i) => i.annee === anneeReleve)?.specialite?.trim()
+    || getOptionById(getClasseById(classeId)?.optionId)?.intitule
+    || undefined;
 
   return {
     etudiant,

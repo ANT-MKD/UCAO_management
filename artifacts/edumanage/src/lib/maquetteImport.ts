@@ -4,6 +4,7 @@ import {
 } from "@/data/curriculumStore";
 import { getFiliereById, type FiliereRecord } from "@/data/filiereStore";
 import { getNiveaux } from "@/data/niveauStore";
+import { getOptionById, optionsDuNiveau, type OptionNiveauRecord } from "@/data/optionNiveauStore";
 import { getSemestres } from "@/data/semestreStore";
 import { categorieCoursStore } from "@/data/academicSettingsStore";
 import { logAudit } from "@/data/studentStore";
@@ -22,7 +23,12 @@ import {
  * laissées vides en dessous), les EC écrits « code : intitulé » et le caractère de l'UE entre
  * parenthèses. L'ancien modèle à plat (une colonne par information, titres en ligne 1) et les
  * tableaux Word ou PDF restent acceptés. Rien n'est enregistré avant l'aperçu : chaque UE et chaque
- * EC est vérifié, une ligne refusée l'est avec son motif. */
+ * EC est vérifié, une ligne refusée l'est avec son motif.
+ *
+ * Niveau à options (L3 Sciences de Gestion : MO, RH) : une feuille par option (« Licence 3 MO »),
+ * dont la ligne « Spécialité : … » (ou, à défaut, le code à la fin du nom de la feuille) désigne
+ * l'option. Une UE présente sous deux options est du tronc commun ; les crédits se comptent par
+ * semestre et par option (tronc commun compris). */
 
 // ——— Lecture ———
 
@@ -45,6 +51,8 @@ export interface LigneMaquette {
   credits: unknown;
   /** Colonne « Obligatoire » (Oui / Non) de l'ancien modèle à plat. */
   obligatoire: string;
+  /** Dernière ligne « Spécialité : … » lue dans la feuille au-dessus de la ligne ("" sinon). */
+  specialite: string;
 }
 
 export interface EnteteLue {
@@ -105,6 +113,7 @@ function lireFeuille(nom: string, ws: XLSX.WorkSheet, entete: EnteteLue): { lign
   let titres: number[] = [];
   let colonnes: Map<number, Champ> | undefined;
   let blocSemestre: { numero: number; texte: string } | undefined;
+  let specialite = "";
   for (let r = 0; r < grille.length; r++) {
     const ligne = grille[r];
     const debut = texte(ligne.slice(0, 3).find((v) => texte(v) !== ""));
@@ -116,6 +125,7 @@ function lireFeuille(nom: string, ws: XLSX.WorkSheet, entete: EnteteLue): { lign
       const cle = info[1] as keyof EnteteLue;
       const valeur = debut.includes(":") ? debut.slice(debut.indexOf(":") + 1).trim() : debut.replace(/^\S+\s*/, "");
       if (entete[cle] === undefined) entete[cle] = valeur;
+      if (cle === "specialite") specialite = valeur;
       colonnes = undefined;
       continue;
     }
@@ -158,6 +168,7 @@ function lireFeuille(nom: string, ws: XLSX.WorkSheet, entete: EnteteLue): { lign
       ec: texte(v.ec),
       cm: v.cm, td: v.td, tp: v.tp, tpe: v.tpe, credits: v.credits,
       obligatoire: texte(v.obligatoire),
+      specialite,
     });
   }
   return { lignes, tableau };
@@ -190,6 +201,7 @@ export function lectureDepuisTableau(source: string, rows: CurriculumImportRow[]
       codeUe: r.codeUe, ue: r.libelleUe, codeEc: r.codeEc, ec: r.libelleEc,
       cm: r.cm, td: r.td, tp: r.tp, tpe: r.tpe, credits: r.credits || "",
       obligatoire: r.obligatoire === false ? "Non" : "",
+      specialite: "",
     })),
   };
 }
@@ -224,6 +236,9 @@ export interface UeAnalyse {
   semestre: number;
   semestreAlias: string;
   niveauAlias: string;
+  /** Option du niveau (MO, RH) ; absente : tronc commun ou niveau sans option. */
+  optionId?: string;
+  optionCode?: string;
   ecs: EcAnalyse[];
   existante?: UeRecord;
   etat: EtatMaquette;
@@ -244,8 +259,9 @@ export interface AnalyseMaquette {
   ues: UeAnalyse[];
   refus: RefusMaquette[];
   avertissements: string[];
-  /** Crédits par semestre (toutes les UE du fichier), dans l'ordre des semestres. */
-  creditsParSemestre: { semestre: number; credits: number }[];
+  /** Crédits par semestre (toutes les UE du fichier), dans l'ordre des semestres ; un niveau à
+   * options a une ligne par option (tronc commun compris). */
+  creditsParSemestre: { semestre: number; option?: string; credits: number }[];
   nonReconnu: boolean;
 }
 
@@ -301,8 +317,13 @@ function lireIntituleEc(brut: string): { code: string; libelle: string } {
   return { code: "", libelle: brut.trim() };
 }
 
+/** « code : intitulé » d'un EC lu, pour un motif de refus. */
+const intituleEcLu = (ec: EcAnalyse) => (ec.code ? `${ec.code} : ${ec.libelle}` : ec.libelle);
+
 interface UeEnCours {
   ue: UeAnalyse;
+  /** Options sous lesquelles l'UE est écrite ("" : bloc sans option) — deux options : tronc commun. */
+  optionsVues: Set<string>;
   /** Intitulé tel qu'écrit (pour rattacher les lignes suivantes d'une UE sans code). */
   ueBrut: string;
   motif?: string;
@@ -312,17 +333,39 @@ interface UeEnCours {
 }
 
 /** Semestres de la filière par numéro (S5 → 5), avec le niveau qui les porte. */
-export function structureFiliere(filiereId: string): Map<number, { alias: string; niveauAlias: string; niveauNom: string }> {
+export function structureFiliere(filiereId: string): Map<number, { alias: string; niveauId: string; niveauAlias: string; niveauNom: string }> {
   const niveaux = getNiveaux().filter((n) => n.filiereId === filiereId);
-  const resultat = new Map<number, { alias: string; niveauAlias: string; niveauNom: string }>();
+  const resultat = new Map<number, { alias: string; niveauId: string; niveauAlias: string; niveauNom: string }>();
   for (const s of getSemestres()) {
     const niveau = niveaux.find((n) => n.id === s.niveauId);
     const numero = numeroSemestre(s.alias);
     if (niveau && numero !== undefined && !resultat.has(numero)) {
-      resultat.set(numero, { alias: s.alias, niveauAlias: niveau.alias, niveauNom: niveau.nom });
+      resultat.set(numero, { alias: s.alias, niveauId: niveau.id, niveauAlias: niveau.alias, niveauNom: niveau.nom });
     }
   }
   return resultat;
+}
+
+/** Option désignée par un bloc d'un niveau à options : la ligne « Spécialité : … » (intitulé ou
+ * code de l'option), sinon le code à la fin du nom de la feuille (« Licence 3 MO »). Sans l'une ni
+ * l'autre, ou avec la spécialité générale de la filière, le bloc est du tronc commun. */
+function optionDuBloc(
+  options: OptionNiveauRecord[], specialite: string, feuille: string, specialiteFiliere: string,
+): { option?: OptionNiveauRecord } | { erreur: string } {
+  const lu = normaliser(specialite);
+  const parSpecialite = lu ? options.find((o) => {
+    const intitule = normaliser(o.intitule);
+    return lu === intitule || lu === normaliser(o.code) || lu.includes(intitule) || (lu.length >= 8 && intitule.includes(lu));
+  }) : undefined;
+  if (parSpecialite) return { option: parSpecialite };
+  const suffixe = normaliser(feuille).split(" ").pop() ?? "";
+  const parFeuille = options.find((o) => normaliser(o.code) === suffixe);
+  if (parFeuille) return { option: parFeuille };
+  if (!lu || lu === normaliser(specialiteFiliere)) return {};
+  return {
+    erreur: `Spécialité « ${specialite} » inconnue pour ce niveau : options ${options.map((o) => `${o.code} (${o.intitule})`).join(", ")}. `
+      + "Corrigez la ligne « Spécialité » ou ajoutez l'option dans Académiques › Niveaux.",
+  };
 }
 
 /** Vérifie chaque UE et chaque EC lus pour la filière choisie ; rien n'est enregistré. Le semestre
@@ -339,7 +382,7 @@ export function analyserMaquette(lecture: LectureMaquette, filiereId: string, se
   const parCle = new Map<string, UeEnCours>();
   /** Première UE lue pour chaque code (un même code sur deux semestres est refusé). */
   const premiereParCode = new Map<string, UeEnCours>();
-  const ecsDuFichier = new Map<string, { ec: EcAnalyse; ue: string }>();
+  const ecsDuFichier = new Map<string, { ec: EcAnalyse; ue: UeAnalyse }>();
   let courante: UeEnCours | undefined;
   let bloc = "";
 
@@ -350,6 +393,11 @@ export function analyserMaquette(lecture: LectureMaquette, filiereId: string, se
     const cleBloc = `${l.feuille}|${l.semestre ?? ""}`;
     if (cleBloc !== bloc) { courante = undefined; bloc = cleBloc; }
     const codeUe = l.codeUe.toUpperCase();
+    // Option du bloc (niveau à options seulement).
+    const placeBloc = semestre !== undefined ? structure.get(semestre) : undefined;
+    const optionsNiveau = optionsDuNiveau(placeBloc?.niveauId);
+    const optionLue = optionsNiveau.length > 0 ? optionDuBloc(optionsNiveau, l.specialite, l.feuille, filiere?.specialite ?? "") : {};
+    const optionBloc = "option" in optionLue ? optionLue.option?.id ?? "" : "";
 
     // 1. À quelle UE appartient la ligne ?
     let u: UeEnCours | undefined;
@@ -361,6 +409,7 @@ export function analyserMaquette(lecture: LectureMaquette, filiereId: string, se
       }
     } else if (codeUe && parCle.has(`${codeUe}|${semestre}`)) {
       u = parCle.get(`${codeUe}|${semestre}`)!;
+      u.optionsVues.add(optionBloc);
     } else if (!codeUe && courante && !courante.ue.code && l.ue === courante.ueBrut) {
       u = courante;
     } else {
@@ -369,8 +418,9 @@ export function analyserMaquette(lecture: LectureMaquette, filiereId: string, se
         feuille: l.feuille, ligne: l.ligne, code: codeUe, libelle: lu.libelle, type: lu.type ?? "",
         credits: 0, semestre: semestre ?? 0, semestreAlias: "", niveauAlias: "", ecs: [], etat: "nouvelle",
       };
-      u = { ue, ueBrut: l.ue, creditsLus: [], lignesRefusees: 0, typeLu: lu.corrige };
+      u = { ue, ueBrut: l.ue, optionsVues: new Set([optionBloc]), creditsLus: [], lignesRefusees: 0, typeLu: lu.corrige };
       enCours.push(u);
+      if ("erreur" in optionLue) refuserUe(u, optionLue.erreur);
       const place = semestre !== undefined ? structure.get(semestre) : undefined;
       if (!codeUe) refuserUe(u, "Code UE manquant.");
       else if (premiereParCode.has(codeUe)) {
@@ -421,14 +471,36 @@ export function analyserMaquette(lecture: LectureMaquette, filiereId: string, se
     const [cm, td, tp, tpe] = Object.values(heures).map((h) => (h as { n: number }).n);
     if (code) {
       const deja = ecsDuFichier.get(code);
-      if (deja) {
-        let rang = Number(/^(\d+)/.exec(code)?.[1] ?? u.ue.ecs.length + 1);
-        while (ecsDuFichier.has(`${rang}${u.ue.code}`)) rang++;
-        refus.push({
-          feuille: l.feuille, ligne: l.ligne, element,
-          motif: `Code EC ${code} déjà utilisé ligne ${deja.ec.ligne} (« ${deja.ec.libelle} », UE ${deja.ue}) : corrigez-le, par exemple ${rang}${u.ue.code}.`,
-        });
+      // UE du tronc commun recopiée sous une autre option (feuille « Licence 3 RH » après « MO ») :
+      // ses EC sont déjà lus, la ligne n'ajoute rien.
+      if (deja && deja.ue === u.ue && deja.ec.feuille !== l.feuille) {
+        if (deja.ec.libelle !== libelle || deja.ec.cm !== cm || deja.ec.td !== td || deja.ec.tp !== tp || deja.ec.tpe !== tpe) {
+          avertissements.push(`${code} (UE ${u.ue.code} du tronc commun) diffère entre « ${deja.ec.feuille} » et « ${l.feuille} » : la ligne ${deja.ec.ligne} de « ${deja.ec.feuille} » est retenue.`);
+        }
         continue;
+      }
+      if (deja) {
+        /** Rang libre pour un code d'EC de l'UE donnée (1GESMO1602, 2GESMO1602…). */
+        const rangLibre = (codeVoulu: string, ue: UeAnalyse) => {
+          let rang = Number(/^(\d+)/.exec(codeVoulu)?.[1] ?? ue.ecs.length + 1);
+          while (ecsDuFichier.has(`${rang}${ue.code}`) || ue.ecs.some((e) => e.code === `${rang}${ue.code}`)) rang++;
+          return `${rang}${ue.code}`;
+        };
+        // La ligne précédente porte un code qui ne reprend pas son UE, celle-ci le reprend : c'est la
+        // précédente qui est fautive (ex. 3GESMO1603 écrit sous l'UE GESMO1602).
+        if (code.includes(deja.ue.code) || !code.includes(u.ue.code)) {
+          refus.push({
+            feuille: l.feuille, ligne: l.ligne, element,
+            motif: `Code EC ${code} déjà utilisé ligne ${deja.ec.ligne} (« ${deja.ec.libelle} », UE ${deja.ue.code}) : corrigez-le, par exemple ${rangLibre(code, u.ue)}.`,
+          });
+          continue;
+        }
+        deja.ue.ecs.splice(deja.ue.ecs.indexOf(deja.ec), 1);
+        ecsDuFichier.delete(code);
+        refus.push({
+          feuille: deja.ec.feuille, ligne: deja.ec.ligne, element: intituleEcLu(deja.ec),
+          motif: `Code EC ${code} placé sous l'UE ${deja.ue.code} alors qu'il reprend l'UE ${u.ue.code} (ligne ${l.ligne}, « ${libelle} ») : corrigez-le, par exemple ${rangLibre(code, deja.ue)}.`,
+        });
       }
       const autre = tousEcs.find((e) => e.code.toUpperCase() === code && (!u!.ue.existante || e.ueId !== u!.ue.existante.id));
       if (autre) {
@@ -439,7 +511,7 @@ export function analyserMaquette(lecture: LectureMaquette, filiereId: string, se
     }
     const ec: EcAnalyse = { feuille: l.feuille, ligne: l.ligne, code, codeAttribue: !code, libelle, cm, td, tp, tpe, vht: cm + td + tp + tpe, etat: "nouvelle" };
     u.ue.ecs.push(ec);
-    if (code) ecsDuFichier.set(code, { ec, ue: u.ue.code });
+    if (code) ecsDuFichier.set(code, { ec, ue: u.ue });
   }
 
   // 4. Fin de lecture : crédits, codes à attribuer, comparaison avec la base.
@@ -462,6 +534,12 @@ export function analyserMaquette(lecture: LectureMaquette, filiereId: string, se
     }
     if (u.typeLu) avertissements.push(`${ue.code} : caractère « ${u.typeLu} » lu comme « ${ue.type} ».`);
     ue.type ||= ue.existante?.type || "Obligatoire";
+    // Une seule option : UE de cette option ; deux options (ou un bloc sans option) : tronc commun.
+    const vues = [...u.optionsVues];
+    if (vues.length === 1 && vues[0]) {
+      ue.optionId = vues[0];
+      ue.optionCode = getOptionById(vues[0])?.code;
+    }
 
     const attribues: string[] = [];
     ue.ecs.forEach((ec, i) => {
@@ -482,7 +560,11 @@ export function analyserMaquette(lecture: LectureMaquette, filiereId: string, se
     const ex = ue.existante;
     if (ex) {
       if (ex.semestre && ex.semestre !== ue.semestreAlias) avertissements.push(`${ue.code} passe du semestre ${ex.semestre} au semestre ${ue.semestreAlias}.`);
-      const pareil = ex.libelle === ue.libelle && ex.credits === ue.credits && ex.type === ue.type && ex.semestre === ue.semestreAlias && ex.niveau === ue.niveauAlias;
+      const pareil = ex.libelle === ue.libelle && ex.credits === ue.credits && ex.type === ue.type && ex.semestre === ue.semestreAlias && ex.niveau === ue.niveauAlias
+        && (ex.optionId ?? "") === (ue.optionId ?? "");
+      if ((ex.optionId ?? "") !== (ue.optionId ?? "")) {
+        avertissements.push(`${ue.code} passe ${ue.optionCode ? `dans l'option ${ue.optionCode}` : "au tronc commun"}${ex.optionId ? ` (avant : ${getOptionById(ex.optionId)?.code ?? "autre option"})` : ""}.`);
+      }
       ue.etat = pareil ? "inchangee" : "modifiee";
     }
     for (const ec of ue.ecs) {
@@ -495,12 +577,32 @@ export function analyserMaquette(lecture: LectureMaquette, filiereId: string, se
     ues.push(ue);
   }
 
-  const parSemestre = new Map<number, number>();
-  for (const u of enCours) if (u.ue.semestre) parSemestre.set(u.ue.semestre, (parSemestre.get(u.ue.semestre) ?? 0) + (u.ue.credits || 0));
-  const creditsParSemestre = [...parSemestre].sort(([a], [b]) => a - b).map(([semestre, credits]) => ({ semestre, credits }));
+  // Crédits par semestre ; niveau à options : par option, tronc commun compris (UE refusées
+  // comprises, comme avant, pour que l'écart se voie).
+  const creditsParSemestre: { semestre: number; option?: string; credits: number }[] = [];
+  const numeros = [...new Set(enCours.map((u) => u.ue.semestre).filter(Boolean))].sort((a, b) => a - b);
+  for (const numero of numeros) {
+    const uesSemestre = enCours.filter((u) => u.ue.semestre === numero);
+    const options = optionsDuNiveau(structure.get(numero)?.niveauId);
+    const optionDe = (u: UeEnCours) => {
+      const vues = [...u.optionsVues];
+      return vues.length === 1 ? vues[0] : "";
+    };
+    if (options.length === 0) {
+      creditsParSemestre.push({ semestre: numero, credits: uesSemestre.reduce((t, u) => t + (u.ue.credits || 0), 0) });
+      continue;
+    }
+    for (const option of options) {
+      const credits = uesSemestre.filter((u) => !optionDe(u) || optionDe(u) === option.id).reduce((t, u) => t + (u.ue.credits || 0), 0);
+      if (credits > 0 || uesSemestre.some((u) => optionDe(u) === option.id)) creditsParSemestre.push({ semestre: numero, option: option.code, credits });
+    }
+    if (!creditsParSemestre.some((c) => c.semestre === numero)) {
+      creditsParSemestre.push({ semestre: numero, credits: uesSemestre.reduce((t, u) => t + (u.ue.credits || 0), 0) });
+    }
+  }
   avertissements.unshift(...creditsParSemestre
     .filter(({ credits }) => credits !== CREDITS_PAR_SEMESTRE)
-    .map(({ semestre, credits }) => `Semestre ${semestre} : ${credits} crédits au lieu de ${CREDITS_PAR_SEMESTRE}.`));
+    .map(({ semestre, option, credits }) => `Semestre ${semestre}${option ? ` (option ${option})` : ""} : ${credits} crédits au lieu de ${CREDITS_PAR_SEMESTRE}.`));
 
   const ordreFeuilles = [...new Set(lecture.lignes.map((l) => l.feuille))];
   refus.sort((a, b) => ordreFeuilles.indexOf(a.feuille) - ordreFeuilles.indexOf(b.feuille) || a.ligne - b.ligne);
@@ -563,6 +665,7 @@ export async function importerMaquette(analyse: AnalyseMaquette, acteurId: strin
         filiereId: analyse.filiereId,
         niveau: ue.niveauAlias,
         semestre: ue.semestreAlias,
+        optionId: ue.optionId,
         type: ue.type,
         obligatoire: !NON_OBLIGATOIRE.includes(ue.type),
         description: ex?.description ?? "",
@@ -603,20 +706,23 @@ export async function importerMaquette(analyse: AnalyseMaquette, acteurId: strin
 
 // ——— Modèle et exportation ———
 
-function enteteFiliere(filiere: FiliereRecord | undefined, institut: string): EnteteMaquette {
+/** En-tête d'une feuille ; celle d'une option porte l'intitulé de l'option en spécialité (c'est
+ * ce qui désigne l'option à la relecture). */
+function enteteFiliere(filiere: FiliereRecord | undefined, institut: string, option?: OptionNiveauRecord): EnteteMaquette {
   return {
     institut,
     diplome: (filiere?.nom ?? "").toUpperCase(),
     domaine: filiere?.domaine ?? "",
     mention: filiere?.mention ?? "",
-    specialite: filiere?.specialite ?? "",
+    specialite: option ? option.intitule.toUpperCase() : filiere?.specialite ?? "",
   };
 }
 
 const parCode = (a: { code: string }, b: { code: string }) => a.code.localeCompare(b.code, "fr", { numeric: true });
 
-/** Feuilles de la maquette exportée : une par filière et par niveau, les UE triées par code et les
- * EC par code (1INF1101, 2INF1101…). */
+/** Feuilles de la maquette exportée : une par filière et par niveau (une par option pour un niveau
+ * à options, tronc commun recopié dans chacune), les UE triées par code et les EC par code
+ * (1INF1101, 2INF1101…). */
 export function feuillesMaquette(ues: UeRecord[], ecs: EcRecord[], institut: string): FeuilleMaquette[] {
   const filieres = [...new Set(ues.map((u) => u.filiereId))];
   const feuilles: FeuilleMaquette[] = [];
@@ -626,25 +732,35 @@ export function feuillesMaquette(ues: UeRecord[], ecs: EcRecord[], institut: str
     const uesFiliere = ues.filter((u) => u.filiereId === filiereId);
     const aliasNiveaux = [...new Set(uesFiliere.map((u) => u.niveau))].sort((a, b) => a.localeCompare(b, "fr", { numeric: true }));
     for (const alias of aliasNiveaux) {
-      const nomNiveau = niveaux.find((n) => n.alias === alias)?.nom || alias || "Maquette";
-      const uesNiveau = uesFiliere.filter((u) => u.niveau === alias);
-      const numeros = [...new Set(uesNiveau.map((u) => numeroSemestre(u.semestre) ?? 0))].sort((a, b) => a - b);
-      feuilles.push({
-        nom: filieres.length > 1 ? `${filiere?.code ?? ""} ${nomNiveau}` : nomNiveau,
-        entete: enteteFiliere(filiere, institut),
-        semestres: numeros.map((numero) => ({
-          numero,
-          ues: uesNiveau.filter((u) => (numeroSemestre(u.semestre) ?? 0) === numero).sort(parCode).map((u) => ({
-            code: u.code,
-            libelle: u.libelle,
-            type: u.type,
-            credits: u.credits,
-            ecs: ecs.filter((e) => e.ueId === u.id).sort(parCode).map((e) => ({
-              code: e.code, libelle: e.libelle, cm: e.volCm, td: e.volTd, tp: e.volTp, tpe: e.volTpe,
+      const niveau = niveaux.find((n) => n.alias === alias);
+      const nomNiveau = niveau?.nom || alias || "Maquette";
+      const tousUesNiveau = uesFiliere.filter((u) => u.niveau === alias);
+      const options = optionsDuNiveau(niveau?.id);
+      const parties: { option?: OptionNiveauRecord; ues: UeRecord[] }[] = options.length === 0
+        ? [{ ues: tousUesNiveau }]
+        : options
+          .map((option) => ({ option, ues: tousUesNiveau.filter((u) => !u.optionId || u.optionId === option.id) }))
+          .filter((p) => p.ues.length > 0);
+      for (const { option, ues: uesNiveau } of parties) {
+        const numeros = [...new Set(uesNiveau.map((u) => numeroSemestre(u.semestre) ?? 0))].sort((a, b) => a - b);
+        const nomFeuille = option ? `${nomNiveau} ${option.code}` : nomNiveau;
+        feuilles.push({
+          nom: filieres.length > 1 ? `${filiere?.code ?? ""} ${nomFeuille}` : nomFeuille,
+          entete: enteteFiliere(filiere, institut, option),
+          semestres: numeros.map((numero) => ({
+            numero,
+            ues: uesNiveau.filter((u) => (numeroSemestre(u.semestre) ?? 0) === numero).sort(parCode).map((u) => ({
+              code: u.code,
+              libelle: u.libelle,
+              type: u.type,
+              credits: u.credits,
+              ecs: ecs.filter((e) => e.ueId === u.id).sort(parCode).map((e) => ({
+                code: e.code, libelle: e.libelle, cm: e.volCm, td: e.volTd, tp: e.volTp, tpe: e.volTpe,
+              })),
             })),
           })),
-        })),
-      });
+        });
+      }
     }
   }
   return feuilles;
@@ -666,13 +782,17 @@ export function feuillesModele(filiereId: string, institut: string): { nom: stri
   if (structure.size === 0) {
     throw new Error(`La filière ${filiere.code} n'a pas encore de niveaux ni de semestres : créez-les dans Académiques avant de télécharger le modèle.`);
   }
-  const niveaux = new Map<string, number[]>();
+  const niveaux = new Map<string, { niveauId: string; semestres: number[] }>();
   for (const [numero, s] of [...structure].sort(([a], [b]) => a - b)) {
     const nom = s.niveauNom || s.niveauAlias;
-    niveaux.set(nom, [...(niveaux.get(nom) ?? []), numero]);
+    niveaux.set(nom, { niveauId: s.niveauId, semestres: [...(niveaux.get(nom)?.semestres ?? []), numero] });
   }
-  const entete = enteteFiliere(filiere, institut);
-  return [...niveaux].map(([nom, semestres]) => ({ nom, entete, semestres }));
+  // Niveau à options : une feuille par option (« Licence 3 MO »), sa spécialité en en-tête.
+  return [...niveaux].flatMap(([nom, { niveauId, semestres }]) => {
+    const options = optionsDuNiveau(niveauId);
+    if (options.length === 0) return [{ nom, entete: enteteFiliere(filiere, institut), semestres }];
+    return options.map((option) => ({ nom: `${nom} ${option.code}`, entete: enteteFiliere(filiere, institut, option), semestres }));
+  });
 }
 
 export async function telechargerModeleMaquette(filiereId: string, institut: string): Promise<void> {

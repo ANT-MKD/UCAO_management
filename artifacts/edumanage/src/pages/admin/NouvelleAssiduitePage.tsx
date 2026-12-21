@@ -16,6 +16,7 @@ import {
 import { usePortefeuilleCours } from "@/hooks/usePortefeuilleCoursStore";
 import { getEtudiantsAjoutesPourCours, getEtudiantsRetiresPourCours } from "@/data/portefeuilleCoursStore";
 import { cn } from "@/lib/utils";
+import { ueDansLaClasse } from "@/data/optionNiveauStore";
 
 const inputClass = "w-full px-3 py-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-primary/30";
 
@@ -52,7 +53,7 @@ export default function NouvelleAssiduitePage() {
   const semestresDisponibles = SEMESTRES.filter((s) => s.filiere === filiere?.code && s.niveau === niveau?.alias);
   const coursDisponibles = ECS.filter((ec) => {
     const ue = UES.find((u) => u.id === ec.ueId);
-    return !!ue && ue.filiereId === filiereId && ue.niveau === niveau?.alias && ue.semestre === semestre?.alias;
+    return !!ue && ue.filiereId === filiereId && ue.niveau === niveau?.alias && ue.semestre === semestre?.alias && ueDansLaClasse(ue, classeId);
   });
   const seancesDisponibles = useMemo(
     () => seances.filter((s) => s.classeId === classeId && s.ecId === ecId),

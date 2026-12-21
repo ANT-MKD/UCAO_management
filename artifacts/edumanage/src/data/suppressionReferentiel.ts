@@ -3,6 +3,7 @@ import { getClasses, getSalles, getClasseById, getSalleById, deleteClasse, delet
 import { getUes, getEcs, getUeById, getEcById, deleteUe, deleteEc } from "./curriculumStore";
 import { getFiliereById, deleteFiliere } from "./filiereStore";
 import { getNiveaux, deleteNiveau } from "./niveauStore";
+import { optionsDuNiveau } from "./optionNiveauStore";
 import { getSemestres, deleteSemestre } from "./semestreStore";
 import { getEvaluations, getEvaluationById, deleteEvaluation } from "./evaluationStore";
 import { getDeliberations } from "./deliberationStore";
@@ -165,6 +166,7 @@ export function verifierSuppressionNiveau(niveauId: string): ResultatSuppression
     [getClasses().filter(dansLeNiveau).length, "classe", "classes"],
     [getSemestres().filter((s) => s.niveauId === niveauId).length, "semestre", "semestres"],
     [getUes().filter(dansLeNiveau).length, "UE", "UE"],
+    [optionsDuNiveau(niveauId).length, "option", "options"],
   ], "Il doit rester tant que des classes ou des étudiants y sont rattachés.") ?? { ok: true };
 }
 

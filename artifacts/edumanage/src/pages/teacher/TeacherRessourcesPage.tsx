@@ -19,6 +19,7 @@ import { matchesProf } from "@/lib/teacherUtils";
 import { KPICard } from "@/components/admin/KPICard";
 import { FormModal } from "@/components/admin/FormModal";
 import { formatDate, cn } from "@/lib/utils";
+import { ueConcerneClasse } from "@/data/optionNiveauStore";
 
 const TOUTE_LA_CLASSE = "__classe__";
 const inputClass = "w-full px-3 py-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-primary/30";
@@ -36,17 +37,14 @@ export default function TeacherRessourcesPage() {
 
   // Mes modules : les EC dont je suis responsable, et les classes de leur filière/niveau.
   const mesEcs = useMemo(() => (myTeacher ? ecs.filter((e) => matchesProf(myTeacher, e.responsable, e.responsableId)) : []), [ecs, myTeacher]);
-  const mesFiliereNiveau = useMemo(() => {
-    const paires = new Set<string>();
-    for (const e of mesEcs) {
-      const ue = ues.find((u) => u.id === e.ueId);
-      if (ue) paires.add(`${ue.filiereId}::${ue.niveau}`);
-    }
-    return paires;
+  // Niveau à options : une UE d'option ne concerne que la classe de cette option.
+  const mesUes = useMemo(() => {
+    const ids = new Set(mesEcs.map((e) => e.ueId));
+    return ues.filter((u) => ids.has(u.id));
   }, [mesEcs, ues]);
   const mesClasses = useMemo(
-    () => classes.filter((c) => mesFiliereNiveau.has(`${c.filiereId}::${c.niveau}`)),
-    [classes, mesFiliereNiveau],
+    () => classes.filter((c) => mesUes.some((ue) => ue.filiereId === c.filiereId && ue.niveau === c.niveau && ueConcerneClasse(ue, c))),
+    [classes, mesUes],
   );
   const mesClasseIds = useMemo(() => new Set(mesClasses.map((c) => c.id)), [mesClasses]);
   const ressources = useMemo(() => toutesLesRessources.filter((r) => mesClasseIds.has(r.classeId)), [toutesLesRessources, mesClasseIds]);
@@ -72,7 +70,7 @@ export default function TeacherRessourcesPage() {
     if (!classe) return [];
     return mesEcs.filter((e) => {
       const ue = ues.find((u) => u.id === e.ueId);
-      return ue?.filiereId === classe.filiereId && ue?.niveau === classe.niveau;
+      return !!ue && ue.filiereId === classe.filiereId && ue.niveau === classe.niveau && ueConcerneClasse(ue, classe);
     });
   }, [classes, formClasseId, mesEcs, ues]);
 

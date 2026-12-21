@@ -23,6 +23,7 @@ import { getEtudiantsAjoutesPourCours, getEtudiantsRetiresPourCours } from "@/da
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { formatNote } from "@/lib/notes";
+import { ueDansLaClasse } from "@/data/optionNiveauStore";
 
 type NoteEntry = { note: string; absent: boolean };
 
@@ -83,7 +84,7 @@ export default function RattrapagePage() {
   const semestresDisponibles = SEMESTRES.filter((s) => s.filiere === filiere?.code && s.niveau === niveau?.alias);
   const coursDisponibles = ECS.filter((ec) => {
     const ue = UES.find((u) => u.id === ec.ueId);
-    return !!ue && ue.filiereId === filiereId && ue.niveau === niveau?.alias && ue.semestre === semestre?.alias;
+    return !!ue && ue.filiereId === filiereId && ue.niveau === niveau?.alias && ue.semestre === semestre?.alias && ueDansLaClasse(ue, classeId);
   });
 
   // Seul un examen normal déjà administré peut être rattrapé.

@@ -13,6 +13,10 @@ import { useFilieres } from "@/hooks/useFiliereStore";
 import { verifierSuppressionEc, supprimerEc } from "@/data/suppressionReferentiel";
 import { confirmerSuppression } from "@/lib/suppression";
 import { useAuth } from "@/contexts/AuthContext";
+import { NIVEAUX } from "@/data/mockData";
+import { useOptionsNiveau } from "@/hooks/useOptionNiveauStore";
+
+const TRONC_COMMUN = "__tronc_commun";
 
 export default function ECsPage() {
   const { currentUser } = useAuth();
@@ -25,24 +29,35 @@ export default function ECsPage() {
   const [niveau, setNiveau] = useState("");
   const [semestre, setSemestre] = useState("");
   const [ueId, setUeId] = useState("");
+  // "" : toutes ; TRONC_COMMUN : EC des UE sans option ; sinon identifiant d'option (MO, RH…).
+  const [optionFiltre, setOptionFiltre] = useState("");
+  const options = useOptionsNiveau();
 
   const filteredUes = useMemo(() => {
     return ues.filter((u) => {
       if (filiereId && u.filiereId !== filiereId) return false;
       if (niveau && u.niveau !== niveau) return false;
       if (semestre && u.semestre !== semestre) return false;
+      if (optionFiltre === TRONC_COMMUN && u.optionId) return false;
+      if (optionFiltre && optionFiltre !== TRONC_COMMUN && u.optionId !== optionFiltre) return false;
       return true;
     });
-  }, [ues, filiereId, niveau, semestre]);
+  }, [ues, filiereId, niveau, semestre, optionFiltre]);
 
   const filtered = useMemo(() => {
     const ueIds = new Set(filteredUes.map((u) => u.id));
     return ecs.filter((e) => {
-      if ((filiereId || niveau || semestre) && !ueIds.has(e.ueId)) return false;
+      if ((filiereId || niveau || semestre || optionFiltre) && !ueIds.has(e.ueId)) return false;
       if (ueId && e.ueId !== ueId) return false;
       return true;
     });
-  }, [ecs, filteredUes, filiereId, niveau, semestre, ueId]);
+  }, [ecs, filteredUes, filiereId, niveau, semestre, optionFiltre, ueId]);
+
+  const optionsDuFiltre = options.filter((o) => {
+    const n = NIVEAUX.find((x) => x.id === o.niveauId);
+    return (!filiereId || o.filiereId === filiereId) && (!niveau || n?.alias === niveau);
+  });
+  const optionDeLEc = (ec: EcRecord) => options.find((o) => o.id === ues.find((u) => u.id === ec.ueId)?.optionId);
 
   const niveaux = useMemo(
     () => [...new Set(ues.filter((u) => !filiereId || u.filiereId === filiereId).map((u) => u.niveau))].sort(),
@@ -67,6 +82,16 @@ export default function ECsPage() {
     { key: "libelle", header: "Élément constitutif", sortable: true, render: (r) => <span className="font-medium text-foreground">{r.libelle}</span> },
     { key: "abrege", header: "Intitulé abrégé", render: (r) => <span className="text-xs font-mono text-muted-foreground">{r.abrege || "—"}</span> },
     { key: "ue", header: "Code UE", render: (r) => <span className="text-xs text-muted-foreground font-mono">{r.ue}</span> },
+    {
+      key: "option",
+      header: "Option",
+      render: (r) => {
+        const option = optionDeLEc(r);
+        return option
+          ? <span className="text-xs font-mono font-semibold px-2 py-0.5 rounded-lg bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300" title={option.intitule}>{option.code}</span>
+          : <span className="text-xs text-muted-foreground">—</span>;
+      },
+    },
     {
       key: "volumes",
       header: "CM / TD / TP / TPE",
@@ -129,11 +154,11 @@ export default function ECsPage() {
         }
       />
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
-        <select aria-label="Toutes les filières" className={selectClass} value={filiereId} onChange={(e) => { setFiliereId(e.target.value); setNiveau(""); setSemestre(""); setUeId(""); }}>
+        <select aria-label="Toutes les filières" className={selectClass} value={filiereId} onChange={(e) => { setFiliereId(e.target.value); setNiveau(""); setSemestre(""); setUeId(""); setOptionFiltre(""); }}>
           <option value="">Toutes les filières</option>
           {filieres.map((f) => <option key={f.id} value={f.id}>{f.code}</option>)}
         </select>
-        <select aria-label="Tous les niveaux" className={selectClass} value={niveau} onChange={(e) => { setNiveau(e.target.value); setSemestre(""); setUeId(""); }}>
+        <select aria-label="Tous les niveaux" className={selectClass} value={niveau} onChange={(e) => { setNiveau(e.target.value); setSemestre(""); setUeId(""); setOptionFiltre(""); }}>
           <option value="">Tous les niveaux</option>
           {niveaux.map((n) => <option key={n} value={n}>{n}</option>)}
         </select>
@@ -145,6 +170,13 @@ export default function ECsPage() {
           <option value="">Toutes les UE</option>
           {filteredUes.map((u) => <option key={u.id} value={u.id}>{u.code} — {u.libelle}</option>)}
         </select>
+        {optionsDuFiltre.length > 0 && (
+          <select aria-label="Toutes les options" className={selectClass} value={optionFiltre} onChange={(e) => { setOptionFiltre(e.target.value); setUeId(""); }} data-testid="ecs-filtre-option">
+            <option value="">Toutes les options</option>
+            <option value={TRONC_COMMUN}>Tronc commun</option>
+            {optionsDuFiltre.map((o) => <option key={o.id} value={o.id}>{o.code} — {o.intitule}</option>)}
+          </select>
+        )}
       </div>
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         <KPICard icon={FileText} label="EC filtrés" value={filtered.length} accentColor="#4f46e5" />

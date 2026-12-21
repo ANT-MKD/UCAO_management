@@ -10,6 +10,7 @@ import { useCycles } from "@/hooks/useAcademicSettingsStore";
 import { verifierSuppressionNiveau, supprimerNiveau } from "@/data/suppressionReferentiel";
 import { confirmerSuppression } from "@/lib/suppression";
 import { useAuth } from "@/contexts/AuthContext";
+import { useOptionsNiveau } from "@/hooks/useOptionNiveauStore";
 
 const FALLBACK_CYCLE_COLORS: Record<string, string> = { Licence: "#4f46e5", Master: "#8b5cf6", BTS: "#f59e0b", Doctorat: "#10b981" };
 
@@ -19,6 +20,7 @@ export default function NiveauxPage() {
   const [, setLocation] = useLocation();
   const niveaux = useNiveaux();
   const cycles = useCycles();
+  const options = useOptionsNiveau();
   const cyclesPresents = [...new Set(niveaux.map((n) => n.cycle))];
 
   const colorFor = (cycle: string) => {
@@ -52,6 +54,16 @@ export default function NiveauxPage() {
       render: (r) => {
         const f = FILIERES.find((f) => f.id === r.filiereId);
         return <span className="text-xs font-semibold px-2.5 py-1 bg-muted text-foreground rounded-lg">{f?.code ?? r.filiere}</span>;
+      },
+    },
+    {
+      key: "options",
+      header: "Options",
+      render: (r) => {
+        const codes = options.filter((o) => o.niveauId === r.id).map((o) => o.code).sort();
+        return codes.length > 0
+          ? <span className="text-xs font-mono" title={options.filter((o) => o.niveauId === r.id).map((o) => `${o.code} — ${o.intitule}`).join("\n")}>{codes.join(", ")}</span>
+          : <span className="text-xs text-muted-foreground">—</span>;
       },
     },
     {

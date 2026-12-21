@@ -115,7 +115,11 @@ describe("contrôle d'un texte : les mêmes règles que la base", () => {
 
   it("les champs proposés sont ceux que la base accepte", () => {
     const tableau = (bloc: string) => [...bloc.matchAll(/'(\w+)'/g)].map((x) => x[1]);
-    const fonction = MIGRATION.slice(MIGRATION.indexOf("create function private.champs_attestation"), MIGRATION.indexOf("create function private.modele_attestation_valide"));
+    // Dernière définition de la fonction dans les migrations (le champ {specialite} est venu après).
+    const definitions = readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort()
+      .map((f) => readFileSync(resolve(MIGRATIONS, f), "utf8"))
+      .flatMap((sql) => [...sql.matchAll(/create (?:or replace )?function private\.champs_attestation[\s\S]*?\$\$([\s\S]*?)\$\$/g)].map((m) => m[1]));
+    const fonction = definitions[definitions.length - 1];
     const [communs, reussite] = fonction.split("|| case");
     expect(champsDe("inscription").map((c) => c.cle)).toEqual(tableau(communs).filter((c) => c !== "reussite"));
     expect(champsDe("reussite").map((c) => c.cle)).toEqual([...tableau(communs), ...tableau(reussite).filter((c) => c !== "reussite")]);

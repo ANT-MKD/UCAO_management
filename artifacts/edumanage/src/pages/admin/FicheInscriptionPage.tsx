@@ -12,6 +12,8 @@ import { useModelesFrais } from "@/hooks/useFinanceSettingsStore";
 import { registerReinscription } from "@/data/studentStore";
 import { useAuth } from "@/contexts/AuthContext";
 import { cn } from "@/lib/utils";
+import { optionsDuNiveau } from "@/data/optionNiveauStore";
+import { useOptionsNiveau } from "@/hooks/useOptionNiveauStore";
 
 const inputClass = "w-full px-3 py-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-primary/30";
 const DEFAULT_FILIERE_KEY = "edumanage-fiche-inscription-filiere-defaut";
@@ -29,6 +31,9 @@ export default function FicheInscriptionPage() {
   const [niveauId, setNiveauId] = useState("");
   const [annee, setAnnee] = useState(anneeActuelle);
   const [specialite, setSpecialite] = useState("");
+  // Niveau à options (L3 Sciences de Gestion) : l'option désigne la classe et la spécialité.
+  const [optionId, setOptionId] = useState("");
+  useOptionsNiveau();
   const [modeleFraisId, setModeleFraisId] = useState("");
   const [definirParDefaut, setDefinirParDefaut] = useState(true);
 
@@ -42,6 +47,8 @@ export default function FicheInscriptionPage() {
 
   const niveauxFiliere = useMemo(() => NIVEAUX.filter((n) => n.filiereId === filiereId), [filiereId]);
   const niveau = NIVEAUX.find((n) => n.id === niveauId);
+  const optionsNiveau = optionsDuNiveau(niveauId);
+  const optionChoisie = optionsNiveau.find((o) => o.id === optionId);
 
   // Pas de useMemo ici : le store historique studentStore.ts mute son tableau `inscriptions`
   // en place (push) sans en recréer la référence, donc une dépendance [inscriptions] resterait
@@ -72,10 +79,12 @@ export default function FicheInscriptionPage() {
     });
   };
 
-  const peutSoumettre = !!filiereId && !!niveauId && !!annee && selectedIds.size > 0;
+  const peutSoumettre = !!filiereId && !!niveauId && !!annee && selectedIds.size > 0
+    && (optionsNiveau.length === 0 || !!optionChoisie);
 
   const resolveClasseId = (): string | undefined => {
-    const dispo = classes.filter((c) => c.filiereId === filiereId && c.niveau === niveau?.alias && c.annee === annee && !c.cloturee);
+    const dispo = classes.filter((c) => c.filiereId === filiereId && c.niveau === niveau?.alias && c.annee === annee && !c.cloturee
+      && (c.optionId ?? "") === (optionChoisie?.id ?? ""));
     if (dispo.length === 0) return undefined;
     return [...dispo].sort((a, b) => (b.max - b.inscrits) - (a.max - a.inscrits))[0].id;
   };
@@ -84,7 +93,7 @@ export default function FicheInscriptionPage() {
     if (!peutSoumettre || !niveau) return;
     const classeId = resolveClasseId();
     if (!classeId) {
-      toast.error(`Aucune classe pédagogique disponible pour ${niveau.alias} en ${annee} dans cette filière.`);
+      toast.error(`Aucune classe pédagogique disponible pour ${niveau.alias}${optionChoisie ? ` option ${optionChoisie.code}` : ""} en ${annee} dans cette filière.`);
       return;
     }
     const classeResolue = classes.find((c) => c.id === classeId);
@@ -103,7 +112,7 @@ export default function FicheInscriptionPage() {
           niveau: niveau.alias,
           statut: "actif",
           soldeDu: etudiant.soldeDu,
-          specialite: specialite.trim() || undefined,
+          specialite: optionChoisie ? optionChoisie.intitule : specialite.trim() || undefined,
           modeleFraisId: modele?.id,
           modeleFrais: modele?.intitule,
           effectuePar: currentUser?.name ?? "Administration",
@@ -136,7 +145,7 @@ export default function FicheInscriptionPage() {
       <div className="bg-card border border-border rounded-xl p-6 mb-5 space-y-4" style={{ boxShadow: "var(--shadow-sm)" }}>
         <div>
           <label htmlFor="fiche-inscription-champ-1" className="block text-xs font-medium text-muted-foreground mb-1.5">Filière *</label>
-          <select id="fiche-inscription-champ-1" value={filiereId} onChange={(e) => { setFiliereId(e.target.value); setNiveauId(""); }} className={inputClass} data-testid="fiche-inscription-filiere">
+          <select id="fiche-inscription-champ-1" value={filiereId} onChange={(e) => { setFiliereId(e.target.value); setNiveauId(""); setOptionId(""); }} className={inputClass} data-testid="fiche-inscription-filiere">
             <option value="">Sélectionner</option>
             {FILIERES.filter((f) => f.statut === "actif").map((f) => <option key={f.id} value={f.id}>{f.code} — {f.nom}</option>)}
           </select>
@@ -151,17 +160,27 @@ export default function FicheInscriptionPage() {
           </div>
           <div>
             <label htmlFor="fiche-inscription-champ-3" className="block text-xs font-medium text-muted-foreground mb-1.5">Niveau *</label>
-            <select id="fiche-inscription-champ-3" value={niveauId} onChange={(e) => setNiveauId(e.target.value)} disabled={!filiereId} className={cn(inputClass, "disabled:opacity-50")} data-testid="fiche-inscription-niveau">
+            <select id="fiche-inscription-champ-3" value={niveauId} onChange={(e) => { setNiveauId(e.target.value); setOptionId(""); }} disabled={!filiereId} className={cn(inputClass, "disabled:opacity-50")} data-testid="fiche-inscription-niveau">
               <option value="">Sélectionner</option>
               {niveauxFiliere.map((n) => <option key={n.id} value={n.id}>{n.nom} ({n.alias})</option>)}
             </select>
           </div>
         </div>
         <div className="grid sm:grid-cols-2 gap-4">
-          <div>
-            <label htmlFor="fiche-inscription-champ-4" className="block text-xs font-medium text-muted-foreground mb-1.5">Spécialité</label>
-            <input id="fiche-inscription-champ-4" value={specialite} onChange={(e) => setSpecialite(e.target.value)} placeholder="Optionnel" className={inputClass} data-testid="fiche-inscription-specialite" />
-          </div>
+          {optionsNiveau.length > 0 ? (
+            <div>
+              <label htmlFor="fiche-inscription-option" className="block text-xs font-medium text-muted-foreground mb-1.5">Option (spécialité) *</label>
+              <select id="fiche-inscription-option" value={optionId} onChange={(e) => setOptionId(e.target.value)} className={inputClass} data-testid="fiche-inscription-option">
+                <option value="">Sélectionner</option>
+                {optionsNiveau.map((o) => <option key={o.id} value={o.id}>{o.code} — {o.intitule}</option>)}
+              </select>
+            </div>
+          ) : (
+            <div>
+              <label htmlFor="fiche-inscription-champ-4" className="block text-xs font-medium text-muted-foreground mb-1.5">Spécialité</label>
+              <input id="fiche-inscription-champ-4" value={specialite} onChange={(e) => setSpecialite(e.target.value)} placeholder="Optionnel" className={inputClass} data-testid="fiche-inscription-specialite" />
+            </div>
+          )}
           <div>
             <label htmlFor="fiche-inscription-champ-5" className="block text-xs font-medium text-muted-foreground mb-1.5">Modèle de frais</label>
             <select id="fiche-inscription-champ-5" value={modeleFraisId} onChange={(e) => setModeleFraisId(e.target.value)} className={inputClass} data-testid="fiche-inscription-modele-frais">

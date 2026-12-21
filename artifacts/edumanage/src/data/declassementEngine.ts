@@ -1,4 +1,6 @@
 import { getUes, getEcs } from "./curriculumStore";
+import { getClasseById } from "./structureStore";
+import { ueConcerneClasse } from "./optionNiveauStore";
 import { getEvaluationsForClasseEc } from "./evaluationStore";
 import { getNoteForEvaluation } from "./studentStore";
 import { getTypesEvaluation, type TypeEvaluationRecord } from "./typeEvaluationStore";
@@ -49,9 +51,10 @@ export function detecterDeclassementEtudiant(
   if (parametres.length === 0) return undefined;
 
   const types = getTypesEvaluation();
+  const classe = getClasseById(classeId);
   const ecsDuCursus = getEcs().filter((ec) => {
     const ue = getUes().find((u) => u.id === ec.ueId);
-    return !!ue && ue.filiereId === filiereId && ue.niveau === niveauAlias && ue.semestre === semestreAlias;
+    return !!ue && ue.filiereId === filiereId && ue.niveau === niveauAlias && ue.semestre === semestreAlias && ueConcerneClasse(ue, classe);
   });
 
   const raisons: RaisonDeclassement[] = [];

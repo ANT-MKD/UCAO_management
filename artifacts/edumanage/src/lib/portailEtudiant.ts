@@ -1,6 +1,7 @@
 import type { EtudiantRecord, NoteRecord, SeanceRecord } from "@/data/studentStore";
 import type { UeRecord, EcRecord } from "@/data/curriculumStore";
 import { formatNote } from "@/lib/notes";
+import { ueDansLaClasse } from "@/data/optionNiveauStore";
 
 /** Libellés lisibles des types de note (codes internes CC / EF). */
 export const TYPE_NOTE_LABELS: Record<string, string> = { CC: "Contrôle continu", EF: "Examen" };
@@ -54,7 +55,7 @@ export function semestresDeLEtudiant(
   seances: SeanceRecord[],
 ): { semestres: string[]; semestreParDefaut: string } {
   if (!etudiant) return { semestres: [], semestreParDefaut: "" };
-  const mesUes = ues.filter((u) => u.filiereId === etudiant.filiereId && u.niveau === etudiant.niveau).sort((a, b) => a.semestre.localeCompare(b.semestre));
+  const mesUes = ues.filter((u) => u.filiereId === etudiant.filiereId && u.niveau === etudiant.niveau && ueDansLaClasse(u, etudiant.classeId)).sort((a, b) => a.semestre.localeCompare(b.semestre));
   const semestres = Array.from(new Set(mesUes.map((u) => u.semestre)));
   const ueParId = new Map(mesUes.map((u) => [u.id, u]));
   const semestreDeLEc = (ecId: string) => ueParId.get(ecs.find((e) => e.id === ecId)?.ueId ?? "")?.semestre;

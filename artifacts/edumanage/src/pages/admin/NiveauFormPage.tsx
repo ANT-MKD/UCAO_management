@@ -6,6 +6,7 @@ import { FILIERES } from "@/data/mockData";
 import { addNiveau, updateNiveau, getNiveauById } from "@/data/niveauStore";
 import { useCycles } from "@/hooks/useAcademicSettingsStore";
 import { RecordNotFound } from "@/components/admin/RecordNotFound";
+import { OptionsNiveauSection } from "@/components/admin/OptionsNiveauSection";
 
 interface FormData {
   nom: string;
@@ -155,6 +156,11 @@ export default function NiveauFormPage({ id }: Props) {
             <button type="button" onClick={() => setLocation("/admin/niveaux")} className="px-6 py-2.5 border border-border rounded-xl text-sm hover:bg-muted transition-colors">Annuler</button>
           </div>
         </form>
+        {isEdit && existing ? (
+          <OptionsNiveauSection filiereId={existing.filiereId} niveauId={existing.id} />
+        ) : (
+          <p className="text-[11px] text-muted-foreground mt-3">Les options (spécialités, ex. MO et RH en Licence 3) s&apos;ajoutent une fois le niveau créé, en le modifiant.</p>
+        )}
       </div>
     </div>
   );

@@ -8,6 +8,8 @@ import { ENSEIGNANTS } from "@/data/mockData";
 import { addSeance, modifierSeance, annulerSeance, getSeances } from "@/data/studentStore";
 import { useAuth } from "@/contexts/AuthContext";
 import { useEcs } from "@/hooks/useCurriculumStore";
+import { getUeById } from "@/data/curriculumStore";
+import { getOptionById, ueConcerneClasse } from "@/data/optionNiveauStore";
 import { useClasses, useSalles } from "@/hooks/useStructureStore";
 import { useTypesSeance } from "@/hooks/useScheduleSettingsStore";
 import { dateToJour, mondayOf } from "@/lib/teacherUtils";
@@ -126,6 +128,13 @@ export default function ScheduleFormPage() {
       }
       toast.success("Séance modifiée — étudiants et professeur prévenus");
       setLocation(`/admin/schedule?week=${mondayOf(data.date)}`);
+      return;
+    }
+    // Niveau à options : un EC d'une option ne se programme que pour la classe de cette option.
+    const ueDeLEc = getUeById(ECS.find((e) => e.id === data.ecId)?.ueId ?? "");
+    const classeChoisie = CLASSES.find((c) => c.id === data.classeId);
+    if (ueDeLEc && classeChoisie && !ueConcerneClasse(ueDeLEc, classeChoisie)) {
+      setConflicts([`L'EC choisi relève de l'option ${getOptionById(ueDeLEc.optionId)?.code ?? ""} : la classe ${classeChoisie.nom} ne le suit pas.`]);
       return;
     }
     const result = addSeance({
