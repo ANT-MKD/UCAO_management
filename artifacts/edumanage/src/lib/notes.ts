@@ -18,3 +18,11 @@ export function formatNote(n: number | undefined | null, decimales = 2): string 
 export function atteint(valeur: number, seuil: number): boolean {
   return valeur >= seuil - 1e-9;
 }
+
+/** Lecture d'une note saisie à la française (« 8,5 » ou « 8.5 ») ; vide ou illisible : absente. */
+export function lireNoteSaisie(texte: string | undefined | null): number | undefined {
+  const t = (texte ?? "").trim().replace(",", ".");
+  if (!t) return undefined;
+  const n = Number(t);
+  return Number.isFinite(n) ? n : undefined;
+}

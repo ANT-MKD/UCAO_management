@@ -15,6 +15,9 @@ export interface UeRecord {
   type: string;
   obligatoire: boolean;
   description?: string;
+  /** Moyenne d'UE à partir de laquelle l'écran « Repêchage d'UE » propose ses étudiants au jury
+   * (ex. 8,50 : de 8,50 à 9,99). Absent : pas de seuil propre. */
+  seuilRepechage?: number;
   nbEc: number;
 }
 
@@ -173,6 +176,7 @@ export interface UePayload {
   type: UeRecord["type"];
   obligatoire: boolean;
   description?: string;
+  seuilRepechage?: number;
 }
 
 export function upsertUe(payload: UePayload, id?: string): UeRecord {

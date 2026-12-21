@@ -89,7 +89,7 @@ enregistrerMiroir({
   parties: [
     partie<UeRecord>({
       table: "ues",
-      colonnes: ["id", "code", "libelle", "credits", "filiere", "filiereId", "niveau", "semestre", "type", "obligatoire", "description"],
+      colonnes: ["id", "code", "libelle", "credits", "filiere", "filiereId", "niveau", "semestre", "type", "obligatoire", "description", "seuilRepechage"],
       defauts: { filiere: "", niveau: "", semestre: "", type: "", obligatoire: true },
       lire: getUes,
       remplacer: remplacerUes,

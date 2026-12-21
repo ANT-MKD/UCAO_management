@@ -25,6 +25,13 @@ export interface OptionsBulletin {
   formules?: FormulesCalcul;
   /** Recalcule même si le jury de la session est clôturé (sert à figer les résultats). */
   sansFige?: boolean;
+  /** Ne calcule que cette UE (simulation rapide de l'écran de repêchage). */
+  seulementUe?: string;
+  /** Simulation : points ajoutés à la note d'examen retenue d'un EC, plafonnée au barème. Ne sert
+   * qu'à chiffrer ce qui manque à une UE — jamais à produire un bulletin. */
+  examenAjuste?: { ecId: string; points: number };
+  /** Ignore les repêchages du jury : la validation de l'UE par ses seules notes. */
+  sansRepechage?: boolean;
 }
 
 /** Note d'examen retenue quand un rattrapage existe, selon la règle de la filière. Règle UCAO
@@ -171,7 +178,7 @@ export function computeBulletin(
   options: OptionsBulletin = {},
 ): BulletinEtudiant {
   // Jury clôturé : le bulletin délibéré fait foi, quoi qu'il change ensuite.
-  if (!options.sessionNormale && !options.formules && !options.sansFige) {
+  if (!options.sessionNormale && !options.formules && !options.sansFige && !options.examenAjuste) {
     const fige = bulletinFige(etudiantId, classeId, semestreAlias);
     if (fige) return fige;
   }
@@ -182,7 +189,9 @@ export function computeBulletin(
   const codeMoyUe = resolveCodeMethodeCalcul(config, "moyenneUe");
   const codeMoySession = resolveCodeMethodeCalcul(config, "moyenneSession");
 
-  const uesSession = getUes().filter((u) => u.filiereId === filiereId && u.niveau === niveauAlias && u.semestre === semestreAlias);
+  const uesSession = getUes().filter((u) => u.filiereId === filiereId && u.niveau === niveauAlias && u.semestre === semestreAlias
+    && (!options.seulementUe || u.id === options.seulementUe));
+  const bareme = config?.noteBareme || 20;
   const ecsAll = getEcs();
 
   const ues: UeMoyenne[] = uesSession.map((ue): UeMoyenne => {
@@ -190,7 +199,14 @@ export function computeBulletin(
     // ne doit plus jamais compter ni rester "en attente" indéfiniment dans son bulletin.
     const ecsUe = ecsAll.filter((ec) => ec.ueId === ue.id && !estEcRetireePourEtudiant(etudiantId, classeId, ec.id));
     const ecs: EcMoyenne[] = ecsUe.map((ec): EcMoyenne => {
-      const { cc, ef, examen: examenSession, rattrapage } = resolveEcComposite(etudiantId, classeId, ec.id, regles, options.sessionNormale);
+      const notes = resolveEcComposite(etudiantId, classeId, ec.id, regles, options.sessionNormale);
+      // Simulation de l'écran de repêchage : la note d'examen retenue est relevée de quelques points
+      // (sans dépasser le barème), là où elle a été prise (examen normal ou rattrapage).
+      const ajout = options.examenAjuste?.ecId === ec.id ? options.examenAjuste.points : 0;
+      const ef = ajout && notes.ef !== undefined ? Math.min(bareme, notes.ef + ajout) : notes.ef;
+      const examenSession = ajout && notes.examen === notes.ef ? ef : notes.examen;
+      const rattrapage = ajout && notes.rattrapage === notes.ef ? ef : notes.rattrapage;
+      const { cc } = notes;
       const { poidsDevoir: devoir, poidsExamen: examen, examenSeul } = resolvePoidsRoles(classeId, ec.id);
       const poidsCc = (devoir ?? regles.poidsDevoirDefaut) / 100;
       const poidsExamen = (examen ?? 100 - regles.poidsDevoirDefaut) / 100;
@@ -234,7 +250,7 @@ export function computeBulletin(
     const base: UeMoyenne = { id: ue.id, code: ue.code, libelle: ue.libelle, credits: ue.credits, ecs, moyenne: moyenneUe, creditsObtenus: creditsUe, validee: valideeUe };
     if (valideeUe) return base;
     // Repêchage décidé par le jury pour cette UE (jamais pour le calcul « session normale »).
-    const repechage = options.sessionNormale ? undefined : getRepechageUe(etudiantId, classeId, ue.id);
+    const repechage = options.sessionNormale || options.sansRepechage ? undefined : getRepechageUe(etudiantId, classeId, ue.id);
     if (repechage) return { ...base, validee: true, creditsObtenus: ue.credits, valideeParJury: { motif: repechage.motif, decideLe: repechage.decideLe } };
     // Redoublant : une UE acquise une année précédente au même niveau est reprise telle quelle.
     const acquise = options.sansCapitalisation ? undefined : ueAcquiseAnneePrecedente(etudiantId, classeId, filiereId, niveauAlias, semestreAlias, ue.id);

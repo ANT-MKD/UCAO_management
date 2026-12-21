@@ -100,6 +100,7 @@ const RattrapagePage = lazy(() => import("@/pages/admin/RattrapagePage"));
 const MoyennesPage = lazy(() => import("@/pages/admin/MoyennesPage"));
 const DeliberationsPage = lazy(() => import("@/pages/admin/DeliberationsPage"));
 const DeliberationAnnuellePage = lazy(() => import("@/pages/admin/DeliberationAnnuellePage"));
+const RepechagePage = lazy(() => import("@/pages/admin/RepechagePage"));
 const MiseAJourCoursEtudiantPage = lazy(() => import("@/pages/admin/MiseAJourCoursEtudiantPage"));
 const AbandonsPage = lazy(() => import("@/pages/admin/AbandonsPage"));
 const NouvelAbandonPage = lazy(() => import("@/pages/admin/NouvelAbandonPage"));
@@ -851,6 +852,9 @@ function AppRouter() {
       </Route>
       <Route path="/admin/deliberations-annuelles">
         <Admin><DeliberationAnnuellePage /></Admin>
+      </Route>
+      <Route path="/admin/repechage">
+        <Admin><RepechagePage /></Admin>
       </Route>
       <Route path="/admin/releves">
         <Admin><RelevesPage /></Admin>
