@@ -121,7 +121,7 @@ export default function ECsPage() {
         actions={
           <div className="flex items-center gap-2 flex-wrap">
             <MaquetteExportButton ues={maquetteUes} ecs={filtered} />
-            <CurriculumImportButton />
+            <CurriculumImportButton filiereIdParDefaut={filiereId} />
             <button onClick={() => setLocation("/admin/ecs/new")} className="flex items-center gap-2 px-4 py-2 bg-primary text-white rounded-xl text-sm font-medium hover:bg-primary/90 transition-colors">
               <Plus size={15} /> Nouvel EC
             </button>

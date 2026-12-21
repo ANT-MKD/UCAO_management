@@ -17,6 +17,9 @@ export interface FiliereRecord {
   typeProgramme?: "semestriel" | "annuel";
   anneesActives?: string[];
   specialite?: string;
+  /** Domaine et mention de la formation, repris en tête de la maquette des UE et EC. */
+  domaine?: string;
+  mention?: string;
   informationsComplementaires?: string;
 }
 

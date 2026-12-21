@@ -8,7 +8,7 @@ interface FormModalProps {
   title: string;
   subtitle?: string;
   children: React.ReactNode;
-  size?: "sm" | "md" | "lg";
+  size?: "sm" | "md" | "lg" | "xl";
 }
 
 export function FormModal({ open, onClose, title, subtitle, children, size = "md" }: FormModalProps) {
@@ -30,7 +30,7 @@ export function FormModal({ open, onClose, title, subtitle, children, size = "md
 
   if (!open) return null;
 
-  const widths = { sm: "max-w-md", md: "max-w-xl", lg: "max-w-2xl" };
+  const widths = { sm: "max-w-md", md: "max-w-xl", lg: "max-w-2xl", xl: "max-w-4xl" };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">

@@ -146,6 +146,16 @@ export default function FiliereDetailPage({ id }: FiliereDetailPageProps) {
                 <h3 className="font-bold text-foreground mb-2">Spécialité</h3>
                 <p className="text-muted-foreground">{filiere.specialite || "Aucune spécialité définie pour ce programme"}</p>
               </div>
+              {(filiere.domaine || filiere.mention) && (
+                <div>
+                  <h3 className="font-bold text-foreground mb-2">Domaine et mention</h3>
+                  <p className="text-muted-foreground">
+                    {filiere.domaine && <>Domaine : {filiere.domaine}</>}
+                    {filiere.domaine && filiere.mention && <br />}
+                    {filiere.mention && <>Mention : {filiere.mention}</>}
+                  </p>
+                </div>
+              )}
               {filiere.informationsComplementaires && (
                 <div>
                   <h3 className="font-bold text-foreground mb-2">Informations complémentaires</h3>
