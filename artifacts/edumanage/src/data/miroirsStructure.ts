@@ -35,7 +35,7 @@ enregistrerMiroir({
   cle: "edumanage-filiere-store-v1",
   parties: [partie<FiliereRecord>({
     table: "filieres",
-    colonnes: ["id", "code", "nom", "responsable", "responsableId", "statut", "cycleId", "cycle", "entiteId", "entite", "typeProgramme", "anneesActives", "specialite", "informationsComplementaires"],
+    colonnes: ["id", "code", "nom", "responsable", "responsableId", "statut", "cycleId", "cycle", "entiteId", "entite", "typeProgramme", "anneesActives", "specialite", "domaine", "mention", "informationsComplementaires"],
     defauts: { responsable: "", statut: "actif" },
     lire: getFilieres,
     remplacer: remplacerFilieres,

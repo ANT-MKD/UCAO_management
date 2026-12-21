@@ -18,6 +18,8 @@ interface FormData {
   entiteId: string;
   typeProgramme: "semestriel" | "annuel";
   specialite: string;
+  domaine: string;
+  mention: string;
   informationsComplementaires: string;
 }
 
@@ -42,9 +44,11 @@ export default function FilieresFormPage({ id }: FilieresFormPageProps) {
           entiteId: existing.entiteId ?? "",
           typeProgramme: existing.typeProgramme ?? "semestriel",
           specialite: existing.specialite ?? "",
+          domaine: existing.domaine ?? "",
+          mention: existing.mention ?? "",
           informationsComplementaires: existing.informationsComplementaires ?? "",
         }
-      : { nom: "", code: "", responsableId: "", statut: "actif", cycleId: "", entiteId: "", typeProgramme: "semestriel", specialite: "", informationsComplementaires: "" },
+      : { nom: "", code: "", responsableId: "", statut: "actif", cycleId: "", entiteId: "", typeProgramme: "semestriel", specialite: "", domaine: "", mention: "", informationsComplementaires: "" },
   });
 
   const onSubmit = (data: FormData) => {
@@ -64,6 +68,8 @@ export default function FilieresFormPage({ id }: FilieresFormPageProps) {
       typeProgramme: data.typeProgramme,
       anneesActives,
       specialite: data.specialite.trim() || undefined,
+      domaine: data.domaine.trim() || undefined,
+      mention: data.mention.trim() || undefined,
       informationsComplementaires: data.informationsComplementaires.trim() || undefined,
     };
     if (isEdit && existing) {
@@ -171,6 +177,15 @@ export default function FilieresFormPage({ id }: FilieresFormPageProps) {
               <label htmlFor="filieres-form-champ-8" className="block text-xs font-medium text-muted-foreground mb-1.5">Spécialité (optionnel)</label>
               <input id="filieres-form-champ-8" {...register("specialite")} placeholder="Laisser vide si aucune spécialité définie" className={inputClass} />
             </div>
+            <div>
+              <label htmlFor="filieres-form-domaine" className="block text-xs font-medium text-muted-foreground mb-1.5">Domaine (optionnel)</label>
+              <input id="filieres-form-domaine" data-testid="filiere-domaine" {...register("domaine")} placeholder="Sciences économiques et de gestion" className={inputClass} />
+            </div>
+            <div>
+              <label htmlFor="filieres-form-mention" className="block text-xs font-medium text-muted-foreground mb-1.5">Mention (optionnel)</label>
+              <input id="filieres-form-mention" data-testid="filiere-mention" {...register("mention")} placeholder="Gestion" className={inputClass} />
+            </div>
+            <p className="col-span-2 -mt-2 text-[11px] text-muted-foreground">Le domaine, la mention et la spécialité figurent en tête de la maquette des UE et EC (modèle et export Excel).</p>
             <div className="col-span-2">
               <label htmlFor="filieres-form-champ-9" className="block text-xs font-medium text-muted-foreground mb-1.5">Informations complémentaires</label>
               <textarea id="filieres-form-champ-9" {...register("informationsComplementaires")} rows={3} placeholder="Objectifs de la filière, débouchés..." className={`${inputClass} resize-none`} />

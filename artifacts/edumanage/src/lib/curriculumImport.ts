@@ -1,20 +1,4 @@
-import * as XLSX from "xlsx";
 import type { CurriculumImportRow } from "@/data/curriculumStore";
-
-const HEADERS = [
-  "Code UE",
-  "Unité d'enseignement",
-  "Code EC",
-  "Élément constitutif",
-  "CM",
-  "TD",
-  "TP",
-  "TPE",
-  "VHT",
-  "Crédits",
-  "Semestre",
-  "Obligatoire",
-] as const;
 
 function normalizeHeader(h: string): string {
   return h
@@ -36,8 +20,9 @@ function str(v: unknown): string {
   return v == null ? "" : String(v).trim();
 }
 
-/** Correspondance colonne → champ, réutilisée par les 3 formats d'import (Excel, Word, PDF) — un
- * seul endroit qui connaît les alias de colonnes acceptés, jamais trois logiques divergentes. */
+/** Correspondance colonne → champ des tableaux Word et PDF (colonnes de l'ancien modèle à plat).
+ * Le fichier Excel, lui, est lu par maquetteImport (maquette officielle, modèle ou ancien modèle),
+ * qui reprend ensuite ces lignes pour les mêmes vérifications. */
 export function mapRow(raw: Record<string, unknown>): CurriculumImportRow | null {
   const entries = Object.entries(raw).map(([k, v]) => [normalizeHeader(k), v] as const);
   const get = (...aliases: string[]) => {
@@ -77,31 +62,6 @@ export function mapRow(raw: Record<string, unknown>): CurriculumImportRow | null
   };
 }
 
-export async function parseCurriculumExcel(file: File): Promise<CurriculumImportRow[]> {
-  const buffer = await file.arrayBuffer();
-  const workbook = XLSX.read(buffer, { type: "array" });
-  const sheetName = workbook.SheetNames[0];
-  if (!sheetName) return [];
-  const sheet = workbook.Sheets[sheetName];
-  const json = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: "" });
-  return json.map(mapRow).filter((r): r is CurriculumImportRow => !!r && (!!r.codeUe || !!r.codeEc));
-}
-
-export function downloadCurriculumTemplate() {
-  const sample: (string | number)[][] = [
-    [...HEADERS],
-    ["LPIG351", "Génie logiciel 5", "LPIG3511", "Concepts et fondamentaux de la POO Java", 20, 10, 20, 50, 100, 6, "S5", "Oui"],
-    ["LPIG351", "Génie logiciel 5", "LPIG3512", "Outils de développement et POO Java", 20, 10, 20, 50, 100, 6, "S5", "Oui"],
-    ["LPIG351", "Génie logiciel 5", "LPIG3513", "Séminaire Machine Learning et IA", 20, 0, 0, 0, 20, 6, "S5", "Oui"],
-    ["LPIG355", "Professionnalisation 4", "LPIG3552", "Anglais technique 5", 20, 20, 0, 40, 80, 6, "S5", "Oui"],
-  ];
-
-  const ws = XLSX.utils.aoa_to_sheet(sample);
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, "Programme");
-  XLSX.writeFile(wb, "modele-import-ue-ec.xlsx");
-}
-
 function rowsFromHtmlTable(table: HTMLTableElement): CurriculumImportRow[] {
   const trs = Array.from(table.querySelectorAll("tr"));
   if (trs.length < 2) return [];
@@ -119,10 +79,10 @@ function rowsFromHtmlTable(table: HTMLTableElement): CurriculumImportRow[] {
 }
 
 /** Importe une maquette depuis un fichier Word (.docx) — le document doit contenir un (ou
- * plusieurs) tableau(x) avec les mêmes colonnes que le modèle Excel. Mammoth (chargé à la demande,
+ * plusieurs) tableau(x) avec les colonnes de l'ancien modèle à plat. Mammoth (chargé à la demande,
  * jamais dans le bundle principal) convertit le .docx en HTML en conservant la structure des
- * tableaux, ce qui permet de réutiliser exactement la même correspondance de colonnes (mapRow) que
- * pour l'Excel. Le format .doc historique (binaire, pré-2007) n'est pas supporté par Mammoth. */
+ * tableaux, ce qui permet de réutiliser la même correspondance de colonnes (mapRow) que pour le
+ * PDF. Le format .doc historique (binaire, pré-2007) n'est pas supporté par Mammoth. */
 export async function parseCurriculumWord(file: File): Promise<CurriculumImportRow[]> {
   const mammoth = await import("mammoth");
   const buffer = await file.arrayBuffer();
