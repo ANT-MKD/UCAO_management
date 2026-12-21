@@ -273,6 +273,49 @@ export function makeLigneGrilleFraisId(): string {
   return `lgf-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
+/** Combinaison visée par une duplication de grille. */
+export interface CibleDuplicationGrille {
+  filiereId: string;
+  niveau: string;
+  annee: string;
+  modeleFraisId: string;
+}
+
+/** Niveau proposé quand la filière cible d'une duplication change : le même niveau s'il existe
+ * dans la nouvelle filière (L1 → L1), sinon le premier de ses niveaux. Jamais une valeur vide tant
+ * que la filière a des niveaux : la liste ne doit pas afficher un niveau que le formulaire ne
+ * retient pas (le bouton « Dupliquer » restait alors grisé). */
+export function niveauPourFiliere(
+  niveaux: readonly { filiereId: string; alias: string }[],
+  filiereId: string,
+  souhaite: string,
+): string {
+  const dispo = niveaux.filter((n) => n.filiereId === filiereId);
+  return dispo.find((n) => n.alias === souhaite)?.alias ?? dispo[0]?.alias ?? "";
+}
+
+/** Recopie les lignes d'une grille vers une autre combinaison : nouveaux identifiants de ligne,
+ * dates complètes décalées du nombre d'années qui sépare les deux années scolaires. Une grille
+ * déjà présente sur la combinaison cible est remplacée. Refuse une cible incomplète, identique à
+ * la source ou dans une année clôturée (la base refuserait l'écriture). */
+export function dupliquerGrilleFrais(source: GrilleFraisRecord, cible: CibleDuplicationGrille): GrilleFraisRecord {
+  if (!cible.filiereId || !cible.niveau || !cible.annee || !cible.modeleFraisId) {
+    throw new Error("Choisissez la filière, le niveau, l'année et le modèle de frais de la copie.");
+  }
+  const idSource = makeGrilleFraisId(source.filiereId, source.niveau, source.annee, source.modeleFraisId);
+  if (makeGrilleFraisId(cible.filiereId, cible.niveau, cible.annee, cible.modeleFraisId) === idSource) {
+    throw new Error("La copie doit viser une combinaison différente de la grille source.");
+  }
+  if (getAnneesAcademiques().find((a) => a.libelle === cible.annee)?.cloturee) {
+    throw new Error(`L'année ${cible.annee} est clôturée : ses grilles ne peuvent plus être modifiées.`);
+  }
+  const ecart = premiereAnneeCivile(cible.annee) - premiereAnneeCivile(source.annee) || 0;
+  return upsertGrilleFrais({
+    ...cible,
+    lignes: source.lignes.map((l) => ({ ...decalerLigneGrille(l, ecart), id: makeLigneGrilleFraisId() })),
+  });
+}
+
 /** Supprime intégralement une grille tarifaire (combinaison filière/niveau/année/modèle de frais). */
 export function supprimerGrilleFrais(id: string): void {
   store = store.filter((g) => g.id !== id);
