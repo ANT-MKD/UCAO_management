@@ -75,7 +75,7 @@ const LIBELLES_ENTETE: Record<string, InfoEntete> = {
 
 // ——— Valeurs ———
 
-function texte(v: unknown): string {
+export function texte(v: unknown): string {
   if (v == null) return "";
   if (typeof v === "number") return String(v);
   return String(v).replace(/\s+/g, " ").trim();
@@ -110,7 +110,7 @@ export function lireDate(v: unknown): { iso: string } | { erreur: string } {
   return { iso: resultat };
 }
 
-function lireSexe(t: string): "M" | "F" | "" | undefined {
+export function lireSexe(t: string): "M" | "F" | "" | undefined {
   const s = normaliser(t);
   if (!s) return "";
   if (["m", "masculin", "h", "homme", "garcon"].includes(s)) return "M";
@@ -118,7 +118,7 @@ function lireSexe(t: string): "M" | "F" | "" | undefined {
   return undefined;
 }
 
-const MATRICULE_RE = /^[A-Z0-9][A-Z0-9._/-]{0,39}$/;
+export const MATRICULE_RE = /^[A-Z0-9][A-Z0-9._/-]{0,39}$/;
 
 // ——— Classe ———
 

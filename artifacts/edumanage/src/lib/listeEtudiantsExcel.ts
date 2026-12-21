@@ -52,8 +52,8 @@ export interface FeuilleListe {
 
 const NB_COLONNES = COLONNES_LISTE.length;
 const DERNIERE = String.fromCharCode(64 + NB_COLONNES); // « L »
-const POLICE = "Arial";
-const BORDURE: Partial<Borders> = {
+export const POLICE = "Arial";
+export const BORDURE: Partial<Borders> = {
   top: { style: "thin" }, left: { style: "thin" }, bottom: { style: "thin" }, right: { style: "thin" },
 };
 /** Lignes vides préparées dans le modèle (bordures, liste M/F, formats). */
@@ -176,7 +176,7 @@ function miseEnPage(ws: Worksheet): void {
 }
 
 /** Charge exceljs à la demande : le module n'entre dans l'application qu'au premier export. */
-async function nouveauClasseur(): Promise<Workbook> {
+export async function nouveauClasseur(): Promise<Workbook> {
   const module = await import("exceljs");
   const ExcelJS = (module as unknown as { default?: typeof module }).default ?? module;
   const classeur = new ExcelJS.Workbook();
