@@ -67,6 +67,7 @@ const RoleAccessPage = lazy(() => import("@/pages/admin/RoleAccessPage"));
 const StudentsPage = lazy(() => import("@/pages/admin/StudentsPage"));
 const StudentDossierPage = lazy(() => import("@/pages/admin/StudentDossierPage"));
 const AddStudentPage = lazy(() => import("@/pages/admin/AddStudentPage"));
+const EditStudentPage = lazy(() => import("@/pages/admin/EditStudentPage"));
 const ReinscriptionPage = lazy(() => import("@/pages/admin/ReinscriptionPage"));
 const StudentsAccessPage = lazy(() => import("@/pages/admin/StudentsAccessPage"));
 const StudentCardPage = lazy(() => import("@/pages/admin/StudentCardPage"));
@@ -484,6 +485,9 @@ function AppRouter() {
       </Route>
       <Route path="/admin/students/card">
         <Admin><StudentCardPage /></Admin>
+      </Route>
+      <Route path="/admin/students/:id/modifier">
+        {(p) => <Admin><EditStudentPage id={p.id} /></Admin>}
       </Route>
       <Route path="/admin/students/:id">
         {(p) => <Admin><StudentDossierPage id={p.id} /></Admin>}

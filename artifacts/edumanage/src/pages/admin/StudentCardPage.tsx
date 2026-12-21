@@ -53,7 +53,7 @@ function StudentCardTile({
       </p>
 
       <p className="text-[11px] text-muted-foreground mt-0.5">
-        Né{student.sexe === "F" ? "e" : ""} le {formatShortDate(student.dateNaissance)}
+        Né{student.sexe === "F" ? "e" : student.sexe === "M" ? "" : "(e)"} le {formatShortDate(student.dateNaissance)}
       </p>
 
       <div className="mt-3">

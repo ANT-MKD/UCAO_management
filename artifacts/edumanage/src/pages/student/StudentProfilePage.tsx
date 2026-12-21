@@ -223,7 +223,7 @@ export default function StudentProfilePage() {
         <tr><td>Date de naissance</td><td>${formatDate(student.dateNaissance)}</td></tr>
         <tr><td>Lieu de naissance</td><td>${student.lieuNaissance || "—"}</td></tr>
         <tr><td>Nationalité</td><td>${student.nationalite || "—"}</td></tr>
-        <tr><td>Sexe</td><td>${student.sexe === "F" ? "Féminin" : "Masculin"}</td></tr>
+        <tr><td>Sexe</td><td>${student.sexe === "F" ? "Féminin" : student.sexe === "M" ? "Masculin" : "—"}</td></tr>
         <tr><td>Adresse</td><td>${student.adresse || "—"}</td></tr>
         <tr><td>Téléphone</td><td>${student.telephone || "—"}</td></tr>
         <tr><td>Email</td><td>${student.email}</td></tr>
@@ -310,7 +310,7 @@ export default function StudentProfilePage() {
                 <div><p className="text-xs text-muted-foreground">Date de naissance</p><p className="font-medium text-foreground mt-0.5">{formatDate(student.dateNaissance)}</p></div>
                 <div><p className="text-xs text-muted-foreground">Lieu de naissance</p><p className="font-medium text-foreground mt-0.5">{student.lieuNaissance || "—"}</p></div>
                 <div><p className="text-xs text-muted-foreground">Nationalité</p><p className="font-medium text-foreground mt-0.5">{student.nationalite || "—"}</p></div>
-                <div><p className="text-xs text-muted-foreground">Sexe</p><p className="font-medium text-foreground mt-0.5">{student.sexe === "F" ? "Féminin" : "Masculin"}</p></div>
+                <div><p className="text-xs text-muted-foreground">Sexe</p><p className="font-medium text-foreground mt-0.5">{student.sexe === "F" ? "Féminin" : student.sexe === "M" ? "Masculin" : "—"}</p></div>
                 <div><p className="text-xs text-muted-foreground">Pièce d'identité (CNI)</p><p className="font-medium text-foreground mt-0.5">{student.cni || "—"}</p></div>
                 <div><p className="text-xs text-muted-foreground">Adresse</p><p className="font-medium text-foreground mt-0.5">{student.adresse || "—"}</p></div>
                 {(student.nomTuteur || student.telTuteur) && (

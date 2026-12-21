@@ -1,6 +1,6 @@
 import { ecrireStockage, lireStockage, retirerStockage } from "@/lib/stockageLocal";
 import { isPasswordValid, PASSWORD_HINT } from "@/lib/passwordPolicy";
-import { telephoneValide } from "@/lib/telephone";
+import { emailValide, telephoneValide } from "@/lib/telephone";
 import { FILIERES, NIVEAUX, ANNEES_ACADEMIQUES, SEMESTRES } from "./mockData";
 import { getEcs, getUes } from "./curriculumStore";
 import { getNotificationEvenementielleParCode } from "./notificationEvenementielleStore";
@@ -20,7 +20,8 @@ export interface EtudiantRecord {
   prenom: string;
   nom: string;
   matricule: string;
-  sexe: "M" | "F";
+  /** Vide : non renseigné (ex. liste importée sans la colonne Sexe), à compléter dans la fiche. */
+  sexe: "M" | "F" | "";
   dateNaissance: string;
   email: string;
   telephone: string;
@@ -1484,7 +1485,7 @@ export function nomClasseStandard(filiereCode: string, niveauAlias: string, anne
 export interface NewEtudiantPayload {
   prenom: string;
   nom: string;
-  sexe: "M" | "F";
+  sexe: "M" | "F" | "";
   dateNaissance: string;
   email: string;
   telephone?: string;
@@ -1516,7 +1517,9 @@ export function registerNewEtudiant(payload: NewEtudiantPayload, matricule: stri
   assertAnneeModifiable(payload.annee);
   const filiere = FILIERES.find((f) => f.id === payload.filiereId);
   const classe = payload.classeId ? getClasseById(payload.classeId) : undefined;
-  const anneePremiere = parseMatriculeYear(matricule);
+  // Matricule attribué par l'application (« 2026-LPIG-0001 ») : son année ; matricule repris d'une
+  // liste (code de l'université) : l'année académique de l'inscription.
+  const anneePremiere = /^\d{4}-/.test(matricule) ? parseMatriculeYear(matricule) : anneeDuMatricule(payload.annee);
   if (payload.soldeDu) motiver("Inscription");
 
   const etudiant: EtudiantRecord = {
@@ -1612,6 +1615,110 @@ export function updateEtudiantInfos(etudiantId: string, payload: EtudiantInfosPa
   store.etudiants = store.etudiants.map((e) => (e.id === etudiantId ? { ...e, ...payload } : e));
   logAudit(actorId, "update_etudiant_infos", "etudiant", etudiantId);
   persist();
+}
+
+/** Fiche complète modifiable par l'administration (Liste étudiants → crayon, Dossier → Modifier). */
+export interface FicheEtudiantPayload {
+  prenom: string;
+  nom: string;
+  sexe: "M" | "F" | "";
+  dateNaissance: string;
+  lieuNaissance: string;
+  pays: string;
+  nationalite: string;
+  cni: string;
+  email: string;
+  telephone: string;
+  adresse: string;
+  nomTuteur: string;
+  telTuteur: string;
+  /** Classe de l'année de l'étudiant ; vide seulement s'il attend encore son affectation. */
+  classeId: string;
+}
+
+const DATE_ISO_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** Date « AAAA-MM-JJ » qui existe au calendrier (pas de 31 avril). */
+export function dateIsoValide(valeur: string): boolean {
+  const m = DATE_ISO_RE.exec(valeur);
+  if (!m) return false;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
+}
+
+/** Modification d'une fiche par l'administration : identité, naissance, contacts, tuteur et classe
+ * de l'année en cours. Le matricule ne change jamais (identifiant de connexion de l'étudiant). Le
+ * changement de classe est refusé une fois des notes ou des présences enregistrées dans la classe :
+ * elles y resteraient rattachées. Rend les champs modifiés, pour le journal et le compte. */
+export function modifierFicheEtudiant(etudiantId: string, payload: FicheEtudiantPayload, acteurId: string): (keyof FicheEtudiantPayload)[] {
+  const etudiant = store.etudiants.find((e) => e.id === etudiantId);
+  if (!etudiant) throw new Error("Fiche étudiant introuvable.");
+  const propre = (v: string) => v.trim().replace(/\s+/g, " ");
+  const fiche: FicheEtudiantPayload = {
+    ...payload,
+    prenom: propre(payload.prenom),
+    nom: propre(payload.nom),
+    dateNaissance: payload.dateNaissance.trim(),
+    lieuNaissance: propre(payload.lieuNaissance),
+    pays: propre(payload.pays),
+    nationalite: propre(payload.nationalite),
+    cni: propre(payload.cni),
+    email: payload.email.trim(),
+    telephone: propre(payload.telephone),
+    adresse: propre(payload.adresse),
+    nomTuteur: propre(payload.nomTuteur),
+    telTuteur: propre(payload.telTuteur),
+  };
+  if (!fiche.prenom || !fiche.nom) throw new Error("Le prénom et le nom sont obligatoires.");
+  if (fiche.sexe !== "" && fiche.sexe !== "M" && fiche.sexe !== "F") throw new Error("Sexe : M ou F.");
+  if (fiche.dateNaissance && !dateIsoValide(fiche.dateNaissance)) throw new Error("Date de naissance invalide.");
+  if (!emailValide(fiche.email)) throw new Error("Adresse e-mail invalide.");
+  if (!telephoneValide(fiche.telephone) || !telephoneValide(fiche.telTuteur)) {
+    throw new Error("Numéro de téléphone invalide — saisissez 8 à 15 chiffres.");
+  }
+
+  const actuel: FicheEtudiantPayload = {
+    prenom: etudiant.prenom, nom: etudiant.nom, sexe: etudiant.sexe ?? "", dateNaissance: etudiant.dateNaissance ?? "",
+    lieuNaissance: etudiant.lieuNaissance ?? "", pays: etudiant.pays ?? "", nationalite: etudiant.nationalite ?? "", cni: etudiant.cni ?? "",
+    email: etudiant.email ?? "", telephone: etudiant.telephone ?? "", adresse: etudiant.adresse ?? "",
+    nomTuteur: etudiant.nomTuteur ?? "", telTuteur: etudiant.telTuteur ?? "", classeId: etudiant.classeId ?? "",
+  };
+  const modifies = (Object.keys(fiche) as (keyof FicheEtudiantPayload)[]).filter((k) => fiche[k] !== actuel[k]);
+  if (modifies.length === 0) return [];
+
+  let classe: ReturnType<typeof getClasseById>;
+  if (modifies.includes("classeId")) {
+    assertAnneeModifiable(etudiant.annee);
+    classe = getClasseById(fiche.classeId);
+    if (!classe) throw new Error("Choisissez la classe de l'étudiant.");
+    if (classe.annee !== etudiant.annee) throw new Error(`Choisissez une classe de l'année ${etudiant.annee}.`);
+    if (etudiant.classeId) {
+      const dansLaClasse = store.notes.some((n) => n.etudiantId === etudiantId && n.classeId === etudiant.classeId)
+        || store.cahiers.some((c) => c.classeId === etudiant.classeId && c.presences?.some((p) => p.etudiantId === etudiantId));
+      if (dansLaClasse) {
+        throw new Error(`${etudiant.prenom} ${etudiant.nom} a déjà des notes ou des présences en ${etudiant.classe} : la classe ne peut plus être changée ici.`);
+      }
+    }
+  }
+
+  const { classeId: _classe, ...identite } = fiche;
+  store.etudiants = store.etudiants.map((e) => (e.id === etudiantId ? { ...e, ...identite } : e));
+  if (classe) {
+    const filiere = FILIERES.find((f) => f.id === classe!.filiereId);
+    store.etudiants = store.etudiants.map((e) => (e.id === etudiantId ? { ...e, filiereId: classe!.filiereId, filiere: filiere?.code ?? classe!.filiere } : e));
+    const ins = store.inscriptions.find((i) => i.etudiantId === etudiantId && i.annee === etudiant.annee);
+    if (ins) {
+      ins.filiereId = classe.filiereId;
+      ins.filiere = filiere?.code ?? classe.filiere;
+    }
+    assignEtudiantToClasse(etudiantId, classe.id);
+  }
+  store.users = store.users.map((u) => (u.role === "student" && u.linkedId === etudiantId
+    ? { ...u, displayName: `${fiche.prenom} ${fiche.nom}`, email: fiche.email || u.email, telephone: fiche.telephone || u.telephone }
+    : u));
+  logAudit(acteurId, "modifier_fiche_etudiant", "etudiant", etudiantId, `${fiche.prenom} ${fiche.nom} (${etudiant.matricule}) — ${modifies.join(", ")}`);
+  persist();
+  return modifies;
 }
 
 /** Dépôt d'une pièce d'inscription par l'étudiant lui-même (portail, "Mes documents") : la pièce
