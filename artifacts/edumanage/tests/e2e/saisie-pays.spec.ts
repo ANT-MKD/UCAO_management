@@ -50,6 +50,9 @@ test("ajouter un étudiant : le pays est écrit librement et enregistré tel que
   await expect.poll(() =>
     executer<string | null>(page, `return S.getEtudiants().find((e) => e.email === "fatou.sow@test.sn")?.pays ?? null;`),
   ).toBe("Burkina Faso");
+  // La scolarité antérieure de l'étape 2 est enregistrée (et plus seulement le type d'admission).
+  expect(await executer<unknown[]>(page, `const e = S.getEtudiants().find((x) => x.email === "fatou.sow@test.sn"); return [e.typeAdmission, !!e.serieBac, e.anneeBac, e.dernierEtablissement];`))
+    .toEqual(["nouveau", true, 2023, "Lycée de test"]);
 });
 
 test("fiche professeur : un pays importé hors de l'ancienne liste est conservé à l'enregistrement", async ({ page }) => {

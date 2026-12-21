@@ -137,4 +137,90 @@ test.describe("listes d'étudiants", () => {
     await expect(page).toHaveURL(new RegExp(`/admin/students/${d.etudiantId}/modifier$`));
     await expect(page.getByTestId("fiche-lieuNaissance")).toHaveValue("Thiès");
   });
+
+  test("compléter le dossier d'un étudiant importé : photo, scolarité antérieure, pièces, frais de l'année", async ({ page }) => {
+    await preparerDonnees(page);
+    // Comme après une importation de liste : ni photo, ni scolarité, ni pièces, ni frais ; et une
+    // grille tarifaire pour sa classe.
+    const d = await page.evaluate(async () => {
+      const S = await import("/src/data/studentStore.ts");
+      const St = await import("/src/data/structureStore.ts");
+      const G = await import("/src/data/grilleFraisStore.ts");
+      const annee = S.getAnneeActuelle();
+      const classe = St.getClasses().find((c) => c.niveau === "L3" && c.annee === annee)!;
+      G.upsertGrilleFrais({
+        filiereId: classe.filiereId, niveau: classe.niveau, annee, modeleFraisId: "mf-seed-2",
+        lignes: [
+          { id: "l-inscription", intitule: "Inscription", montant: 50000, modalite: "avant_inscription" },
+          { id: "l-scolarite", intitule: "Scolarité", montant: 600000, modalite: "echeances", nbEcheances: 3, dateDebut: "2025-11-10", dateLimite: "2026-05-10" },
+        ],
+      });
+      const fatou = S.registerNewEtudiant(
+        { prenom: "Fatou", nom: "SOW", sexe: "", dateNaissance: "", email: "", filiereId: classe.filiereId, classeId: classe.id, niveau: classe.niveau,
+          statut: "inscrit", annee, soldeDu: 0, inscriptionUniquePayee: false },
+        S.allocateMatricule(classe.filiere, annee),
+      );
+      return { id: fatou.id, matricule: fatou.matricule, compte: S.getUserAccounts().find((u) => u.linkedId === fatou.id)!.id };
+    });
+    await connecter(page, "ADM-TEST", MDP_ADMIN);
+    await page.goto(`/admin/students/${d.id}/modifier`);
+    await expect(page.getByRole("heading", { name: "Compléter le dossier" })).toBeVisible();
+
+    // 1. État civil et photo.
+    await page.getByTestId("fiche-photo-input").setInputFiles({ name: "photo.png", mimeType: "image/png",
+      buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64") });
+    await expect(page.getByTestId("fiche-photo-apercu")).toBeVisible();
+    await page.getByTestId("fiche-sexe").selectOption("F");
+    await page.getByTestId("fiche-lieuNaissance").fill("Thiès");
+
+    // 2. Scolarité antérieure (les étapes se parcourent librement).
+    await page.getByTestId("dossier-etape-2").click();
+    await page.getByTestId("fiche-typeAdmission-nouveau").check();
+    await page.getByTestId("fiche-serieBac").selectOption("S2");
+    await page.getByTestId("fiche-anneeBac").fill("2024");
+    await page.getByTestId("fiche-dernierEtablissement").fill("Lycée Malick Sy");
+
+    // 4. Pièces remises au guichet, dont une avec son scan.
+    await page.getByTestId("dossier-etape-4").click();
+    await page.getByTestId("piece-fournie-extraitNaissance").check();
+    await page.getByTestId("piece-scan-cni").setInputFiles({ name: "cni.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%fictif\n") });
+    await expect(page.getByTestId("piece-fournie-cni")).toBeChecked();
+    await expect(page.getByTestId("piece-voir-cni")).toBeVisible();
+
+    // 5. Frais de l'année : inscription et 1re échéance réglées au guichet, le reste facturé.
+    await page.getByTestId("dossier-etape-5").click();
+    await page.getByTestId("frais-modele").selectOption("mf-seed-2");
+    await page.getByTestId("frais-regle").check();
+    await page.getByTestId("frais-echeance-l-scolarite#1").check();
+    await page.getByTestId("frais-reference").fill("W-001");
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByTestId("frais-emettre").click();
+    await expect(page.getByTestId("frais-existants")).toBeVisible();
+    await expect(page.getByTestId("frais-emettre")).toHaveCount(0);
+
+    // 6. Récapitulatif, puis enregistrement de tout ce qui a été saisi.
+    await page.getByTestId("etape-suivante").click();
+    await expect(page.getByTestId("dossier-recapitulatif")).toContainText("Bac S2 2024");
+    await page.getByTestId("fiche-enregistrer").click();
+    await expect(page).toHaveURL(new RegExp(`/admin/students/${d.id}$`));
+    await expect(page.getByTestId("dossier-scolarite-anterieure")).toContainText("S2 — 2024");
+    await expect(page.getByTestId("dossier-scolarite-anterieure")).toContainText("Lycée Malick Sy");
+
+    const dossier = await page.evaluate(async (id) => {
+      const S = await import("/src/data/studentStore.ts");
+      const F = await import("/src/data/fraisInscription.ts");
+      const e = S.getEtudiantById(id)!;
+      const quittances = F.quittancesDeLAnnee(id, e.annee);
+      return {
+        matricule: e.matricule, compte: S.getUserAccounts().find((u) => u.linkedId === id)?.id, sexe: e.sexe, lieu: e.lieuNaissance,
+        photo: (e.photoDataUrl ?? "").slice(0, 11), scolarite: [e.typeAdmission, e.serieBac, e.anneeBac, e.dernierEtablissement],
+        pieces: [...(e.documentsFournis ?? [])].sort(), scan: Object.keys(e.documentsFichiers ?? {}), modele: e.modeleFraisId,
+        quittances: quittances.length, regle: quittances.reduce((s, q) => s + q.montant, 0), solde: e.soldeDu,
+      };
+    }, d.id);
+    expect(dossier).toEqual({
+      matricule: d.matricule, compte: d.compte, sexe: "F", lieu: "Thiès", photo: "data:image/", scolarite: ["nouveau", "S2", 2024, "Lycée Malick Sy"],
+      pieces: ["cni", "extraitNaissance"], scan: ["cni"], modele: "mf-seed-2", quittances: 3, regle: 250000, solde: 400000,
+    });
+  });
 });
