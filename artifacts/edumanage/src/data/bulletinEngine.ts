@@ -2,6 +2,7 @@ import { getUes, getEcs } from "./curriculumStore";
 import { getEffectiveNote, getNoteForEvaluation, getInscriptionsByEtudiant, getNotes } from "./studentStore";
 import { getPoidsForClasseEc, getEvaluationsForClasseEc, resolveRoleEvaluation, getRattrapageEvaluation, type EvaluationRecord } from "./evaluationStore";
 import { getClasseById } from "./structureStore";
+import { ueConcerneClasse } from "./optionNiveauStore";
 import { estEcRetireePourEtudiant } from "./portefeuilleCoursStore";
 import { getConfigForFiliere, resolveCodeMethodeCalcul, reglesDeCalcul, type ReglesCalcul } from "./scolariteConfigStore";
 import { NIVEAUX, SEMESTRES } from "./mockData";
@@ -189,8 +190,10 @@ export function computeBulletin(
   const codeMoyUe = resolveCodeMethodeCalcul(config, "moyenneUe");
   const codeMoySession = resolveCodeMethodeCalcul(config, "moyenneSession");
 
+  // Niveau à options (L3 Sciences de Gestion) : tronc commun et UE de l'option de la classe.
+  const classe = getClasseById(classeId);
   const uesSession = getUes().filter((u) => u.filiereId === filiereId && u.niveau === niveauAlias && u.semestre === semestreAlias
-    && (!options.seulementUe || u.id === options.seulementUe));
+    && ueConcerneClasse(u, classe) && (!options.seulementUe || u.id === options.seulementUe));
   const bareme = config?.noteBareme || 20;
   const ecsAll = getEcs();
 

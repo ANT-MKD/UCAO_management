@@ -21,6 +21,7 @@ import { DemandesCorrectionPanel } from "@/components/admin/DemandesCorrectionPa
 import { DemandeCorrectionModal } from "@/components/notes/DemandeCorrectionModal";
 import { useDemandesCorrection } from "@/hooks/useCorrectionNoteStore";
 import { libelleValeurNote } from "@/data/correctionNoteStore";
+import { ueDansLaClasse } from "@/data/optionNiveauStore";
 
 type NoteEntry = {
   note: string;
@@ -71,7 +72,7 @@ export default function NotesPage() {
   const semestresDisponibles = SEMESTRES.filter((s) => s.filiere === filiere?.code && s.niveau === niveau?.alias);
   const coursDisponibles = ECS.filter((ec) => {
     const ue = UES.find((u) => u.id === ec.ueId);
-    return !!ue && ue.filiereId === filiereId && ue.niveau === niveau?.alias && ue.semestre === semestre?.alias;
+    return !!ue && ue.filiereId === filiereId && ue.niveau === niveau?.alias && ue.semestre === semestre?.alias && ueDansLaClasse(ue, classeId);
   });
 
   // Les évaluations réellement planifiées (Nouvelle évaluation) pour ce cours/classe/session

@@ -10,6 +10,7 @@ import { createEvaluation, findEvaluationsDoublon, getPoidsAutreType, type Evalu
 import { useTypesEvaluation } from "@/hooks/useTypeEvaluationStore";
 import { useAuth } from "@/contexts/AuthContext";
 import { cn } from "@/lib/utils";
+import { ueDansLaClasse } from "@/data/optionNiveauStore";
 
 const inputClass = "w-full px-3 py-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-primary/30";
 
@@ -50,7 +51,7 @@ export default function NouvelleEvaluationPage() {
   const semestresDisponibles = SEMESTRES.filter((s) => s.filiere === filiere?.code && s.niveau === niveau?.alias);
   const coursDisponibles = ecs.filter((ec) => {
     const ue = ues.find((u) => u.id === ec.ueId);
-    return !!ue && ue.filiereId === filiereId && ue.niveau === niveau?.alias && ue.semestre === semestre?.alias;
+    return !!ue && ue.filiereId === filiereId && ue.niveau === niveau?.alias && ue.semestre === semestre?.alias && ueDansLaClasse(ue, classeId);
   });
 
   const handleFiliereChange = (value: string) => {

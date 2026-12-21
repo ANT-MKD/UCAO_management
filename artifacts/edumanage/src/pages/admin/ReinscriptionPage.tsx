@@ -31,6 +31,8 @@ import { derogationActivePour } from "@/data/derogationPaiementStore";
 import { cn, formatCFA, formatShortDate } from "@/lib/utils";
 import { toast } from "sonner";
 import { formatNote } from "@/lib/notes";
+import { getOptionById, optionsDuNiveau } from "@/data/optionNiveauStore";
+import { useOptionsNiveau } from "@/hooks/useOptionNiveauStore";
 
 const STEPS = [
   { id: 1, label: "Recherche", icon: Search },
@@ -60,6 +62,7 @@ export default function ReinscriptionPage() {
   const anneeActuelle = useAnneeActuelle();
   useGrillesFrais(); // s'abonne pour recalculer si la grille tarifaire change
   const classes = useClasses();
+  useOptionsNiveau();
   const modesPaiement = useModesPaiementFinance();
   const [currentStep, setCurrentStep] = useState(1);
   const [searchMatricule, setSearchMatricule] = useState("");
@@ -107,8 +110,11 @@ export default function ReinscriptionPage() {
   const classesDispo = useMemo(() => {
     const niveau = NIVEAUX.find((n) => n.id === selectedNiveau);
     if (!niveau) return [];
+    // Niveau à options (L3 Sciences de Gestion) : choisir la classe, c'est choisir l'option ; une
+    // classe sans option n'y est pas proposée.
+    const aOptions = optionsDuNiveau(niveau.id).length > 0;
     return classes.filter(
-      (c) => c.filiereId === selectedFiliere && c.niveau === niveau.alias && c.annee === anneeActuelle,
+      (c) => c.filiereId === selectedFiliere && c.niveau === niveau.alias && c.annee === anneeActuelle && (!aOptions || !!c.optionId),
     );
   }, [classes, selectedFiliere, selectedNiveau, anneeActuelle]);
 
@@ -404,11 +410,11 @@ export default function ReinscriptionPage() {
           </div>
 
           <div>
-            <label htmlFor="reinscription-champ-3" className="block text-xs font-medium text-muted-foreground mb-1.5">Classe</label>
+            <label htmlFor="reinscription-champ-3" className="block text-xs font-medium text-muted-foreground mb-1.5">{optionsDuNiveau(selectedNiveau).length > 0 ? "Classe (option MO, RH…)" : "Classe"}</label>
             <select id="reinscription-champ-3" {...form3.register("classeId", { required: true })} className={inputClass}>
               <option value="">— Choisir —</option>
               {classesDispo.map((c) => (
-                <option key={c.id} value={c.id}>{c.nom} ({c.inscrits}/{c.max})</option>
+                <option key={c.id} value={c.id}>{c.nom}{getOptionById(c.optionId) ? ` — ${getOptionById(c.optionId)?.intitule}` : ""} ({c.inscrits}/{c.max})</option>
               ))}
             </select>
           </div>

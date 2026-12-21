@@ -2,6 +2,7 @@ import { enregistrerMiroir, partie } from "@/lib/miroirServeur";
 import { cycleStore, entiteStore, categorieCoursStore } from "./academicSettingsStore";
 import { getFilieres, remplacerFilieres, type FiliereRecord } from "./filiereStore";
 import { getNiveaux, remplacerNiveaux, type NiveauRecord } from "./niveauStore";
+import { getOptionsNiveau, remplacerOptionsNiveau, type OptionNiveauRecord } from "./optionNiveauStore";
 import { getSemestres, remplacerSemestres, type SemestreRecord } from "./semestreStore";
 import { getClasses, getSalles, remplacerClasses, remplacerSalles, type ClassePedagogiqueRecord, type SallePhysiqueRecord } from "./structureStore";
 import { getEcs, getUes, remplacerEcs, remplacerUes, type EcRecord, type UeRecord } from "./curriculumStore";
@@ -53,6 +54,18 @@ enregistrerMiroir({
   })],
 });
 
+// Options d'un niveau (MO, RH en L3 Sciences de Gestion) : avant les classes et les UE qui les
+// référencent.
+enregistrerMiroir({
+  cle: "edumanage-option-niveau-v1",
+  parties: [partie<OptionNiveauRecord>({
+    table: "options_niveau",
+    colonnes: ["id", "filiereId", "niveauId", "code", "intitule"],
+    lire: getOptionsNiveau,
+    remplacer: remplacerOptionsNiveau,
+  })],
+});
+
 enregistrerMiroir({
   cle: "edumanage-semestre-store-v1",
   parties: [partie<SemestreRecord>({
@@ -76,7 +89,7 @@ enregistrerMiroir({
     }),
     partie<ClassePedagogiqueRecord>({
       table: "classes",
-      colonnes: ["id", "nom", "filiere", "filiereId", "niveau", "niveauId", "max", "delegue", "annee", "salleParDefautId", "cloturee", "dateCloture", "clotureePar", "observationCloture"],
+      colonnes: ["id", "nom", "filiere", "filiereId", "niveau", "niveauId", "optionId", "max", "delegue", "annee", "salleParDefautId", "cloturee", "dateCloture", "clotureePar", "observationCloture"],
       defauts: { filiere: "", niveau: "", delegue: "" },
       lire: getClasses,
       remplacer: remplacerClasses,
@@ -89,7 +102,7 @@ enregistrerMiroir({
   parties: [
     partie<UeRecord>({
       table: "ues",
-      colonnes: ["id", "code", "libelle", "credits", "filiere", "filiereId", "niveau", "semestre", "type", "obligatoire", "description", "seuilRepechage"],
+      colonnes: ["id", "code", "libelle", "credits", "filiere", "filiereId", "niveau", "semestre", "optionId", "type", "obligatoire", "description", "seuilRepechage"],
       defauts: { filiere: "", niveau: "", semestre: "", type: "", obligatoire: true },
       lire: getUes,
       remplacer: remplacerUes,

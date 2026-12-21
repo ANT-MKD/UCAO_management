@@ -7,6 +7,7 @@ import { getNotificationEvenementielleParCode } from "./notificationEvenementiel
 import { genererDerogation, type PorteeDerogation } from "./derogationPaiementStore";
 import { estAutorise } from "./communicationRolesStore";
 import { findClassePedagogique, fixerEffectifsClasses, getClasseById, getClasses, getSalleById, incrementClasseEffectif, upsertClasse } from "./structureStore";
+import { getOptionById, optionsDuNiveau, ueConcerneClasse } from "./optionNiveauStore";
 import { detectScheduleConflicts, type SeanceSlot } from "@/lib/scheduleUtils";
 import { getEvaluations } from "./evaluationStore";
 import { creerPointageDepuisCahier } from "./pointageStore";
@@ -1467,19 +1468,19 @@ export function nextNiveau(niveau: string): string {
   return map[niveau] ?? niveau;
 }
 
-function findClasse(filiereId: string, niveau: string, annee: string) {
-  return findClassePedagogique(filiereId, niveau, annee);
+function findClasse(filiereId: string, niveau: string, annee: string, optionId?: string) {
+  return findClassePedagogique(filiereId, niveau, annee, optionId);
 }
 
 /** Nom de classe standard de l'établissement : SIGLE + numéro de niveau + année scolaire
  * compactée (ex: filière LPIG, niveau L2, année 2025-2026 → "LPIG2-25/26"). Une seule classe
- * existe par niveau et par année (pas de sections A/B), donc ce nom est toujours déterministe —
- * pas besoin de le dériver d'un nom de classe existant. */
-export function nomClasseStandard(filiereCode: string, niveauAlias: string, annee: string): string {
+ * existe par niveau et par année (pas de sections A/B), ou une par option quand le niveau en a
+ * (L3 Sciences de Gestion → "LSG3-MO-25/26", "LSG3-RH-25/26") : le nom reste déterministe. */
+export function nomClasseStandard(filiereCode: string, niveauAlias: string, annee: string, optionCode?: string): string {
   const numeroNiveau = niveauAlias.match(/\d+$/)?.[0] ?? niveauAlias;
   const [debut, fin] = annee.split("-");
   const anneeCourte = debut && fin ? `${debut.slice(-2)}/${fin.slice(-2)}` : annee;
-  return `${filiereCode}${numeroNiveau}-${anneeCourte}`;
+  return optionCode ? `${filiereCode}${numeroNiveau}-${optionCode}-${anneeCourte}` : `${filiereCode}${numeroNiveau}-${anneeCourte}`;
 }
 
 export interface NewEtudiantPayload {
@@ -1784,6 +1785,16 @@ export function verifierPieceEtudiant(
   persist();
 }
 
+/** Un niveau à options (L3 Sciences de Gestion : MO ou RH) s'inscrit dans la classe d'une
+ * option : une classe sans option n'y est pas acceptée. */
+function verifierClasseDOption(filiereId: string, niveauAlias: string, classe: ReturnType<typeof getClasseById>) {
+  if (!classe) return;
+  const niveau = NIVEAUX.find((n) => n.filiereId === filiereId && n.alias === niveauAlias);
+  const options = optionsDuNiveau(niveau?.id);
+  if (options.length === 0 || (classe.optionId && options.some((o) => o.id === classe.optionId))) return;
+  throw new Error(`En ${niveauAlias}, choisissez la classe d'une option (${options.map((o) => o.code).join(" ou ")}) : ${classe.nom} n'en a pas.`);
+}
+
 export interface ReinscriptionPayload {
   etudiantId: string;
   annee: string;
@@ -1809,6 +1820,10 @@ function creerInscriptionEtMettreAJourEtudiant(
 
   const filiere = FILIERES.find((f) => f.id === payload.filiereId);
   const classe = getClasseById(payload.classeId);
+  verifierClasseDOption(payload.filiereId, payload.niveau, classe);
+  // Niveau à options : la spécialité de l'année est l'intitulé de l'option de la classe, sauf
+  // saisie explicite (relevé : « Spécialité : MANAGEMENT DES ORGANISATIONS »).
+  const option = getOptionById(classe?.optionId);
 
   const inscription: InscriptionRecord = {
     id: `ins-${payload.etudiantId}-${payload.annee}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -1823,7 +1838,7 @@ function creerInscriptionEtMettreAJourEtudiant(
     type,
     dateInscription: new Date().toISOString().slice(0, 10),
     soldeDu: payload.soldeDu,
-    specialite: payload.specialite,
+    specialite: payload.specialite?.trim() || option?.intitule,
     modeleFraisId: payload.modeleFraisId,
     modeleFrais: payload.modeleFrais,
     motif,
@@ -1865,12 +1880,23 @@ export function registerInscriptionCorrection(payload: ReinscriptionPayload, mot
  * relançant l'ouverture d'année une fois la délibération faite). */
 export type DecisionPassageAnnee = "monter" | "meme_niveau" | "exclure" | "attendre";
 
+export interface ResultatPassageAnnee {
+  count: number;
+  nextLabel: string;
+  classesCreated: number;
+  enAttente: number;
+  exclus: number;
+  /** Étudiants qui montent dans un niveau à options (L2 → L3 Sciences de Gestion) : aucune
+   * préinscription, l'option (MO ou RH) se choisit à la réinscription. */
+  optionAChoisir: number;
+}
+
 export function promoteAcademicYear(
   sourceAnneeId: string,
   resoudreDecision?: (etudiant: EtudiantRecord) => DecisionPassageAnnee,
-): { count: number; nextLabel: string; classesCreated: number; enAttente: number; exclus: number } {
+): ResultatPassageAnnee {
   const source = store.annees.find((a) => a.id === sourceAnneeId);
-  if (!source) return { count: 0, nextLabel: "", classesCreated: 0, enAttente: 0, exclus: 0 };
+  if (!source) return { count: 0, nextLabel: "", classesCreated: 0, enAttente: 0, exclus: 0, optionAChoisir: 0 };
 
   const nextLabel = nextAnneeLabel(source.libelle);
   const exists = store.annees.some((a) => a.libelle === nextLabel);
@@ -1893,11 +1919,13 @@ export function promoteAcademicYear(
     (e) => e.annee === source.libelle && e.statut !== "suspendu" && e.statut !== "abandon",
   );
 
-  // Une seule classe cible créée par (filière, niveau) même si plusieurs étudiants la partagent.
+  // Une seule classe cible créée par (filière, niveau, option) même si plusieurs étudiants la
+  // partagent.
   const classesCreees = new Map<string, ReturnType<typeof upsertClasse>>();
   let count = 0;
   let enAttente = 0;
   let exclus = 0;
+  let optionAChoisir = 0;
   for (const e of actifs) {
     const already = store.inscriptions.some(
       (i) => i.etudiantId === e.id && i.annee === nextLabel,
@@ -1909,22 +1937,31 @@ export function promoteAcademicYear(
     if (decision === "attendre") { enAttente++; continue; }
 
     const niveau = decision === "meme_niveau" ? e.niveau : nextNiveau(e.niveau);
-    const cacheKey = `${e.filiereId}|${niveau}`;
-    let classe = findClasse(e.filiereId, niveau, nextLabel) ?? classesCreees.get(cacheKey);
+    const niveauRecord = NIVEAUX.find((n) => n.filiereId === e.filiereId && n.alias === niveau);
+    const classeSource = e.classeId ? getClasseById(e.classeId) : undefined;
+
+    // Niveau à options : l'étudiant qui y est déjà (redoublant de L3) garde son option ; celui qui
+    // y monte la choisit à la réinscription — on ne l'affecte pas au hasard à MO ou à RH.
+    const options = optionsDuNiveau(niveauRecord?.id);
+    const optionSource = getOptionById(classeSource?.optionId);
+    const option = options.find((o) => o.id === optionSource?.id) ?? options.find((o) => o.code === optionSource?.code);
+    if (options.length > 0 && !option) { optionAChoisir++; continue; }
+
+    const cacheKey = `${e.filiereId}|${niveau}|${option?.id ?? ""}`;
+    let classe = findClasse(e.filiereId, niveau, nextLabel, option?.id) ?? classesCreees.get(cacheKey);
 
     // La classe cible n'existe pas encore : on la crée automatiquement au lieu de rattacher
     // silencieusement l'étudiant à sa classe de l'année source (bug historique — l'étudiant se
     // retrouvait "préinscrit" dans une classe du mauvais niveau/année).
     if (!classe) {
-      const niveauRecord = NIVEAUX.find((n) => n.filiereId === e.filiereId && n.alias === niveau);
       if (niveauRecord) {
-        const classeSource = e.classeId ? getClasseById(e.classeId) : undefined;
         const filiere = FILIERES.find((f) => f.id === e.filiereId);
-        const nom = nomClasseStandard(filiere?.code ?? e.filiere, niveau, nextLabel);
+        const nom = nomClasseStandard(filiere?.code ?? e.filiere, niveau, nextLabel, option?.code);
         classe = upsertClasse({
           nom,
           filiereId: e.filiereId,
           niveauId: niveauRecord.id,
+          optionId: option?.id,
           max: classeSource?.max ?? 40,
           annee: nextLabel,
           salleParDefautId: classeSource?.salleParDefautId,
@@ -1946,12 +1983,13 @@ export function promoteAcademicYear(
       type: "reinscription",
       dateInscription: new Date().toISOString().slice(0, 10),
       soldeDu: 0,
+      specialite: option?.intitule,
     });
     count++;
   }
 
   persist();
-  return { count, nextLabel, classesCreated: classesCreees.size, enAttente, exclus };
+  return { count, nextLabel, classesCreated: classesCreees.size, enAttente, exclus, optionAChoisir };
 }
 
 /** Un niveau est "d'entrée" pour sa filière s'il n'existe aucun autre niveau de la même filière
@@ -1971,7 +2009,7 @@ function estNiveauEntree(niveauAlias: string, filiereId: string): boolean {
 export function ouvrirAnneeSuivante(
   sourceAnneeId: string,
   resoudreDecision?: (etudiant: EtudiantRecord) => DecisionPassageAnnee,
-): { count: number; nextLabel: string; classesCreated: number; enAttente: number; exclus: number } {
+): ResultatPassageAnnee {
   const promo = promoteAcademicYear(sourceAnneeId, resoudreDecision);
   if (!promo.nextLabel) return promo;
 
@@ -1980,20 +2018,25 @@ export function ouvrirAnneeSuivante(
   for (const filiere of FILIERES.filter((f) => f.statut === "actif")) {
     const niveauxFiliere = NIVEAUX.filter((n) => n.filiereId === filiere.id);
     for (const niveauEntree of niveauxFiliere.filter((n) => estNiveauEntree(n.alias, filiere.id))) {
-      if (findClasse(filiere.id, niveauEntree.alias, promo.nextLabel)) continue;
-      const historique = toutesClasses
-        .filter((c) => c.filiereId === filiere.id && c.niveau === niveauEntree.alias)
-        .sort((a, b) => b.annee.localeCompare(a.annee));
-      const derniere = historique[0];
-      upsertClasse({
-        nom: nomClasseStandard(filiere.code, niveauEntree.alias, promo.nextLabel),
-        filiereId: filiere.id,
-        niveauId: niveauEntree.id,
-        max: derniere?.max ?? 40,
-        annee: promo.nextLabel,
-        salleParDefautId: derniere?.salleParDefautId,
-      });
-      classesEntreeCreees++;
+      // Niveau d'entrée à options : une classe par option.
+      const options = optionsDuNiveau(niveauEntree.id);
+      for (const option of options.length > 0 ? options : [undefined]) {
+        if (findClasse(filiere.id, niveauEntree.alias, promo.nextLabel, option?.id)) continue;
+        const historique = toutesClasses
+          .filter((c) => c.filiereId === filiere.id && c.niveau === niveauEntree.alias && (c.optionId ?? "") === (option?.id ?? ""))
+          .sort((a, b) => b.annee.localeCompare(a.annee));
+        const derniere = historique[0];
+        upsertClasse({
+          nom: nomClasseStandard(filiere.code, niveauEntree.alias, promo.nextLabel, option?.code),
+          filiereId: filiere.id,
+          niveauId: niveauEntree.id,
+          optionId: option?.id,
+          max: derniere?.max ?? 40,
+          annee: promo.nextLabel,
+          salleParDefautId: derniere?.salleParDefautId,
+        });
+        classesEntreeCreees++;
+      }
     }
   }
 
@@ -3407,7 +3450,7 @@ export function comptesProfsDeLaClasse(classeId: string): UserAccountRecord[] {
   for (const ev of getEvaluations()) if (ev.classeId === classeId) ajouter(ev.professeurId, ev.professeur);
   const classe = getClasseById(classeId);
   if (classe) {
-    const ueIds = new Set(getUes().filter((u) => u.filiereId === classe.filiereId && u.niveau === classe.niveau).map((u) => u.id));
+    const ueIds = new Set(getUes().filter((u) => u.filiereId === classe.filiereId && u.niveau === classe.niveau && ueConcerneClasse(u, classe)).map((u) => u.id));
     for (const ec of getEcs()) if (ueIds.has(ec.ueId)) ajouter(ec.responsableId, ec.responsable);
   }
   return store.users.filter((u) => {

@@ -4,6 +4,7 @@ import type { UeRecord } from "@/data/curriculumStore";
 import type { ClassePedagogiqueRecord } from "@/data/structureStore";
 import type { SeanceRecord } from "@/data/studentStore";
 import { matchesProf, type EnseignantRecord } from "@/lib/teacherUtils";
+import { ueConcerneClasse } from "@/data/optionNiveauStore";
 
 export interface TeacherCourseItem {
   id: string;
@@ -74,8 +75,9 @@ export function buildTeacherCourses(
     if (!matchesProf(teacher, ec.responsable, ec.responsableId)) continue;
     const ue = ues.find((u) => u.id === ec.ueId);
     if (!ue) continue;
-    // Uniquement les classes qui suivent réellement cette UE : même filière ET même niveau.
-    for (const classe of classes.filter((c) => c.filiere === ue.filiere && c.niveau === ue.niveau && c.annee === annee)) {
+    // Uniquement les classes qui suivent réellement cette UE : même filière ET même niveau, et
+    // pour une UE d'option (L3 Sciences de Gestion), la classe de cette option.
+    for (const classe of classes.filter((c) => c.filiere === ue.filiere && c.niveau === ue.niveau && c.annee === annee && ueConcerneClasse(ue, c))) {
       push(ec.id, classe.id);
     }
   }

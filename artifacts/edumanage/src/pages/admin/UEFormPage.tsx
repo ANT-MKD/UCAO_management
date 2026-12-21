@@ -10,6 +10,8 @@ import { proposerCodeUe } from "@/lib/codesCurriculum";
 import { useCategoriesCours } from "@/hooks/useAcademicSettingsStore";
 import { RecordNotFound } from "@/components/admin/RecordNotFound";
 import { formatNote, lireNoteSaisie } from "@/lib/notes";
+import { optionsDuNiveau } from "@/data/optionNiveauStore";
+import { useOptionsNiveau } from "@/hooks/useOptionNiveauStore";
 
 const NON_OBLIGATOIRE = ["Libre", "Optionnelle"];
 
@@ -20,6 +22,8 @@ interface FormData {
   filiereId: string;
   niveauId: string;
   semestreId: string;
+  /** Vide : tronc commun. */
+  optionId: string;
   type: string;
   description?: string;
   /** Saisi à la française (« 8,5 ») ; vide : pas de seuil propre. */
@@ -34,6 +38,7 @@ export default function UEFormPage({ id }: Props) {
   const existing = id ? getUeById(id) : undefined;
   const categories = useCategoriesCours();
   const ues = useUes();
+  useOptionsNiveau();
   // Code proposé (filière + semestre + numéro suivant) tant que l'utilisateur ne l'a pas tapé.
   const [codeManuel, setCodeManuel] = useState(isEdit);
 
@@ -47,6 +52,7 @@ export default function UEFormPage({ id }: Props) {
           niveauId: NIVEAUX.find((n) => n.alias === existing.niveau && n.filiereId === existing.filiereId)?.id ?? "",
           // Le semestre « S1 » existe dans chaque filière : celui du niveau de cette UE.
           semestreId: SEMESTRES.find((s) => s.alias === existing.semestre && s.niveauId === NIVEAUX.find((n) => n.alias === existing.niveau && n.filiereId === existing.filiereId)?.id)?.id ?? "",
+          optionId: existing.optionId ?? "",
           type: existing.type,
           description: existing.description ?? "",
           seuilRepechage: existing.seuilRepechage !== undefined ? formatNote(existing.seuilRepechage) : "",
@@ -58,6 +64,7 @@ export default function UEFormPage({ id }: Props) {
           filiereId: "",
           niveauId: "",
           semestreId: "",
+          optionId: "",
           type: categories[0]?.intitule ?? "Obligatoire",
           description: "",
           seuilRepechage: "",
@@ -68,6 +75,7 @@ export default function UEFormPage({ id }: Props) {
   const filteredNiveaux = selectedFiliereId ? NIVEAUX.filter((n) => n.filiereId === selectedFiliereId) : NIVEAUX;
   const selectedNiveauId = watch("niveauId");
   const filteredSemestres = selectedNiveauId ? SEMESTRES.filter((s) => s.niveauId === selectedNiveauId) : SEMESTRES;
+  const optionsNiveau = optionsDuNiveau(selectedNiveauId);
 
   const proposerCode = (semestreId: string) => {
     if (codeManuel) return;
@@ -89,6 +97,7 @@ export default function UEFormPage({ id }: Props) {
         filiereId: data.filiereId,
         niveau: niveau?.alias ?? "",
         semestre: semestre?.alias ?? "",
+        optionId: optionsDuNiveau(data.niveauId).some((o) => o.id === data.optionId) ? data.optionId : undefined,
         type: data.type,
         obligatoire: !NON_OBLIGATOIRE.includes(data.type),
         description: data.description,
@@ -161,7 +170,7 @@ export default function UEFormPage({ id }: Props) {
             </div>
             <div>
               <label htmlFor="u-e-form-champ-6" className="block text-xs font-medium text-muted-foreground mb-1.5">Niveau *</label>
-              <select id="u-e-form-champ-6" {...register("niveauId", { required: "Niveau requis" })} onChange={(e) => { setValue("niveauId", e.target.value); setValue("semestreId", ""); }} className={inputClass}>
+              <select id="u-e-form-champ-6" {...register("niveauId", { required: "Niveau requis" })} onChange={(e) => { setValue("niveauId", e.target.value); setValue("semestreId", ""); setValue("optionId", ""); }} className={inputClass}>
                 <option value="">Sélectionner</option>
                 {filteredNiveaux.map((n) => <option key={n.id} value={n.id}>{n.nom} ({n.alias})</option>)}
               </select>
@@ -175,6 +184,16 @@ export default function UEFormPage({ id }: Props) {
               </select>
               {errors.semestreId && <p className="text-xs text-red-500 mt-1">{errors.semestreId.message}</p>}
             </div>
+            {optionsNiveau.length > 0 && (
+              <div>
+                <label htmlFor="u-e-form-champ-option" className="block text-xs font-medium text-muted-foreground mb-1.5">Option</label>
+                <select id="u-e-form-champ-option" {...register("optionId")} className={inputClass} data-testid="ue-option">
+                  <option value="">Tronc commun (toutes les classes du niveau)</option>
+                  {optionsNiveau.map((o) => <option key={o.id} value={o.id}>{o.code} — {o.intitule}</option>)}
+                </select>
+                <p className="text-[11px] text-muted-foreground mt-1">Une UE d&apos;option ne concerne que la classe de cette option.</p>
+              </div>
+            )}
             <div>
               <label htmlFor="u-e-form-champ-9" className="block text-xs font-medium text-muted-foreground mb-1.5">Seuil de repêchage (optionnel)</label>
               <input

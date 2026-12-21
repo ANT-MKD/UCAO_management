@@ -11,6 +11,9 @@ export interface UeRecord {
   filiereId: string;
   niveau: string;
   semestre: string;
+  /** Option du niveau (MO, RH en L3 Sciences de Gestion) : absente = tronc commun, l'UE concerne
+   * toutes les classes du niveau ; renseignée = seulement la classe de cette option. */
+  optionId?: string;
   /** Intitulé d'une catégorie configurée dans academicSettingsStore.ts (categorieCoursStore) */
   type: string;
   obligatoire: boolean;
@@ -173,6 +176,7 @@ export interface UePayload {
   filiereId: string;
   niveau: string;
   semestre: string;
+  optionId?: string;
   type: UeRecord["type"];
   obligatoire: boolean;
   description?: string;

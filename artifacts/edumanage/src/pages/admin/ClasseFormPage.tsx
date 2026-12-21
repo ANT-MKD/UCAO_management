@@ -8,11 +8,15 @@ import { getClasseById, upsertClasse, getSalles } from "@/data/structureStore";
 import { useAnneesAcademiques } from "@/hooks/useStudentStore";
 import { useSalles } from "@/hooks/useStructureStore";
 import { RecordNotFound } from "@/components/admin/RecordNotFound";
+import { optionsDuNiveau } from "@/data/optionNiveauStore";
+import { useOptionsNiveau } from "@/hooks/useOptionNiveauStore";
+import { nomClasseStandard } from "@/data/studentStore";
 
 interface FormData {
   nom: string;
   filiereId: string;
   niveauId: string;
+  optionId: string;
   max: number;
   annee: string;
   delegue?: string;
@@ -26,6 +30,7 @@ export default function ClasseFormPage({ id }: Props) {
   const isEdit = !!id;
   const annees = useAnneesAcademiques();
   const salles = useSalles();
+  useOptionsNiveau();
   const existing = id ? getClasseById(id) : undefined;
 
   const { register, handleSubmit, watch, setValue, formState: { errors } } = useForm<FormData>({
@@ -34,6 +39,7 @@ export default function ClasseFormPage({ id }: Props) {
           nom: existing.nom,
           filiereId: existing.filiereId,
           niveauId: existing.niveauId,
+          optionId: existing.optionId ?? "",
           max: existing.max,
           annee: existing.annee,
           delegue: existing.delegue,
@@ -43,6 +49,7 @@ export default function ClasseFormPage({ id }: Props) {
           nom: "",
           filiereId: "",
           niveauId: "",
+          optionId: "",
           max: 35,
           annee: annees.find((a) => a.actuelle)?.libelle ?? "",
           delegue: "",
@@ -56,6 +63,17 @@ export default function ClasseFormPage({ id }: Props) {
 
   const selectedFiliereId = watch("filiereId");
   const filteredNiveaux = selectedFiliereId ? NIVEAUX.filter((n) => n.filiereId === selectedFiliereId) : NIVEAUX;
+  const selectedNiveauId = watch("niveauId");
+  const selectedOptionId = watch("optionId");
+  const selectedAnnee = watch("annee");
+  // Niveau à options (L3 Sciences de Gestion) : une classe par option, l'option est obligatoire.
+  const optionsNiveau = optionsDuNiveau(selectedNiveauId);
+  const niveauChoisi = NIVEAUX.find((n) => n.id === selectedNiveauId);
+  const optionChoisie = optionsNiveau.find((o) => o.id === selectedOptionId);
+  const filiereChoisie = FILIERES.find((f) => f.id === selectedFiliereId);
+  const nomSuggere = filiereChoisie && niveauChoisi && selectedAnnee && (optionsNiveau.length === 0 || optionChoisie)
+    ? nomClasseStandard(filiereChoisie.code, niveauChoisi.alias, selectedAnnee, optionChoisie?.code)
+    : "";
 
   const onSubmit = (data: FormData) => {
     upsertClasse(
@@ -63,6 +81,7 @@ export default function ClasseFormPage({ id }: Props) {
         nom: data.nom,
         filiereId: data.filiereId,
         niveauId: data.niveauId,
+        optionId: optionsDuNiveau(data.niveauId).some((o) => o.id === data.optionId) ? data.optionId : undefined,
         max: data.max,
         annee: data.annee,
         delegue: data.delegue,
@@ -109,6 +128,11 @@ export default function ClasseFormPage({ id }: Props) {
               <label htmlFor="classe-form-champ-1" className="block text-xs font-medium text-muted-foreground mb-1.5">Nom de la classe *</label>
               <input id="classe-form-champ-1" {...register("nom", { required: "Nom requis", minLength: { value: 2, message: "Minimum 2 caractères" } })} placeholder="ex: LPIG1-25/26" className={`${inputClass} uppercase font-mono`} />
               {errors.nom && <p className="text-xs text-red-500 mt-1">{errors.nom.message}</p>}
+              {nomSuggere && watch("nom").toUpperCase().trim() !== nomSuggere && (
+                <button type="button" onClick={() => setValue("nom", nomSuggere)} className="text-[11px] text-primary hover:underline mt-1">
+                  Utiliser le nom standard {nomSuggere}
+                </button>
+              )}
             </div>
             <div>
               <label htmlFor="classe-form-champ-2" className="block text-xs font-medium text-muted-foreground mb-1.5">Filière *</label>
@@ -120,12 +144,23 @@ export default function ClasseFormPage({ id }: Props) {
             </div>
             <div>
               <label htmlFor="classe-form-champ-3" className="block text-xs font-medium text-muted-foreground mb-1.5">Niveau *</label>
-              <select id="classe-form-champ-3" {...register("niveauId", { required: "Niveau requis" })} className={inputClass}>
+              <select id="classe-form-champ-3" {...register("niveauId", { required: "Niveau requis" })} onChange={(e) => { setValue("niveauId", e.target.value); setValue("optionId", ""); }} className={inputClass}>
                 <option value="">Sélectionner</option>
                 {filteredNiveaux.map((n) => <option key={n.id} value={n.id}>{n.nom} ({n.alias})</option>)}
               </select>
               {errors.niveauId && <p className="text-xs text-red-500 mt-1">{errors.niveauId.message}</p>}
             </div>
+            {optionsNiveau.length > 0 && (
+              <div className="col-span-2">
+                <label htmlFor="classe-form-champ-option" className="block text-xs font-medium text-muted-foreground mb-1.5">Option (spécialité) *</label>
+                <select id="classe-form-champ-option" {...register("optionId", { validate: (v) => optionsDuNiveau(watch("niveauId")).length === 0 || optionsDuNiveau(watch("niveauId")).some((o) => o.id === v) || "Ce niveau a des options : choisissez celle de la classe." })} className={inputClass} data-testid="classe-form-option">
+                  <option value="">Sélectionner</option>
+                  {optionsNiveau.map((o) => <option key={o.id} value={o.id}>{o.code} — {o.intitule}</option>)}
+                </select>
+                {errors.optionId && <p className="text-xs text-red-500 mt-1">{errors.optionId.message}</p>}
+                <p className="text-[11px] text-muted-foreground mt-1">La classe suit le tronc commun et les UE de son option.</p>
+              </div>
+            )}
             <div>
               <label htmlFor="classe-form-champ-4" className="block text-xs font-medium text-muted-foreground mb-1.5">Capacité max *</label>
               <input id="classe-form-champ-4" {...register("max", { required: "Capacité requise", valueAsNumber: true, min: { value: 1, message: "Entre 1 et 200 étudiants" }, max: { value: 200, message: "Entre 1 et 200 étudiants" } })} type="number" min={1} max={200} className={inputClass} />

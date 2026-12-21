@@ -47,6 +47,7 @@ export const CHAMPS_COMMUNS: { cle: string; libelle: string }[] = [
   { cle: "classe", libelle: "Classe" },
   { cle: "niveau", libelle: "Niveau" },
   { cle: "filiere", libelle: "Filière" },
+  { cle: "specialite", libelle: "Spécialité (option)" },
   { cle: "annee", libelle: "Année académique" },
 ];
 export const CHAMPS_REUSSITE: { cle: string; libelle: string }[] = [
@@ -136,6 +137,8 @@ export interface ValeursAttestation {
   classe: string;
   niveau?: string;
   filiere: string;
+  /** Spécialité de l'année (option MO, RH… en L3 Sciences de Gestion). */
+  specialite?: string;
   annee: string;
   etablissement: string;
   /** Signataire nommé (Signature électronique) ; absent : « le Directeur de … ». */
@@ -176,6 +179,7 @@ export function valeursDesChamps(v: ValeursAttestation): Record<string, string> 
     classe: v.classe,
     niveau: v.niveau?.trim() ?? "",
     filiere: v.filiere,
+    specialite: v.specialite?.trim() ?? "",
     annee: v.annee,
     semestre: v.semestre ?? "",
     moyenne: v.moyenne ?? "",

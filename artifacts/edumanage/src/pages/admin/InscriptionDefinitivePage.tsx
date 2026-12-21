@@ -10,6 +10,8 @@ import { useClasses } from "@/hooks/useStructureStore";
 import { registerReinscription } from "@/data/studentStore";
 import { useAuth } from "@/contexts/AuthContext";
 import { formatDate, cn } from "@/lib/utils";
+import { optionsDuNiveau } from "@/data/optionNiveauStore";
+import { useOptionsNiveau } from "@/hooks/useOptionNiveauStore";
 
 const inputClass = "w-full px-3 py-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-primary/30";
 
@@ -26,12 +28,17 @@ export default function InscriptionDefinitivePage() {
   const [niveauId, setNiveauId] = useState("");
   const [annee, setAnnee] = useState("");
   const [specialite, setSpecialite] = useState("");
+  // Niveau à options (L3 Sciences de Gestion) : l'option désigne la classe et la spécialité.
+  const [optionId, setOptionId] = useState("");
+  useOptionsNiveau();
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
 
   const niveauxFiliere = useMemo(() => NIVEAUX.filter((n) => n.filiereId === filiereId), [filiereId]);
   const niveau = NIVEAUX.find((n) => n.id === niveauId);
+  const optionsNiveau = optionsDuNiveau(niveauId);
+  const optionChoisie = optionsNiveau.find((o) => o.id === optionId);
 
   // Pas de useMemo ici : studentStore.ts mute son tableau `inscriptions` en place (push) sans
   // en recréer la référence, donc une dépendance [inscriptions] resterait périmée après un ajout.
@@ -53,7 +60,9 @@ export default function InscriptionDefinitivePage() {
         e.filiereId === filiereId &&
         e.niveau === niveau?.alias &&
         e.annee === annee &&
-        STATUTS_EN_ATTENTE.has(e.statut),
+        STATUTS_EN_ATTENTE.has(e.statut) &&
+        // Une option choisie : ses préinscrits, et ceux qui n'ont pas encore de classe d'option.
+        (!optionChoisie || !classes.find((c) => c.id === e.classeId)?.optionId || classes.find((c) => c.id === e.classeId)?.optionId === optionChoisie.id),
       )
     : [];
 
@@ -69,10 +78,13 @@ export default function InscriptionDefinitivePage() {
     setSelectedIds((prev) => (prev.size === candidats.length ? new Set() : new Set(candidats.map((c) => c.id))));
   };
 
-  const peutSoumettre = cohorteChoisie && specialite.trim().length > 0 && selectedIds.size > 0;
+  const specialiteRetenue = optionChoisie ? optionChoisie.intitule : specialite.trim();
+  const peutSoumettre = cohorteChoisie && specialiteRetenue.length > 0 && selectedIds.size > 0
+    && (optionsNiveau.length === 0 || !!optionChoisie);
 
   const resolveClasseId = (): string | undefined => {
-    const dispo = classes.filter((c) => c.filiereId === filiereId && c.niveau === niveau?.alias && c.annee === annee && !c.cloturee);
+    const dispo = classes.filter((c) => c.filiereId === filiereId && c.niveau === niveau?.alias && c.annee === annee && !c.cloturee
+      && (c.optionId ?? "") === (optionChoisie?.id ?? ""));
     if (dispo.length === 0) return undefined;
     return [...dispo].sort((a, b) => (b.max - b.inscrits) - (a.max - a.inscrits))[0].id;
   };
@@ -81,7 +93,7 @@ export default function InscriptionDefinitivePage() {
     if (!peutSoumettre || !niveau) return;
     const classeId = resolveClasseId();
     if (!classeId) {
-      toast.error(`Aucune classe pédagogique disponible pour ${niveau.alias} en ${annee} dans cette filière.`);
+      toast.error(`Aucune classe pédagogique disponible pour ${niveau.alias}${optionChoisie ? ` option ${optionChoisie.code}` : ""} en ${annee} dans cette filière.`);
       return;
     }
     const classeResolue = classes.find((c) => c.id === classeId);
@@ -99,7 +111,7 @@ export default function InscriptionDefinitivePage() {
           niveau: niveau.alias,
           statut: "actif",
           soldeDu: etudiant.soldeDu,
-          specialite: specialite.trim(),
+          specialite: specialiteRetenue,
           effectuePar: currentUser?.name ?? "Administration",
         });
         count += 1;
@@ -129,7 +141,7 @@ export default function InscriptionDefinitivePage() {
       <div className="bg-card border border-border rounded-xl p-6 mb-5 space-y-4" style={{ boxShadow: "var(--shadow-sm)" }}>
         <div>
           <label htmlFor="inscription-definitive-champ-1" className="block text-xs font-medium text-muted-foreground mb-1.5">Filière *</label>
-          <select id="inscription-definitive-champ-1" value={filiereId} onChange={(e) => { setFiliereId(e.target.value); setNiveauId(""); setSelectedIds(new Set()); }} className={inputClass} data-testid="inscription-definitive-filiere">
+          <select id="inscription-definitive-champ-1" value={filiereId} onChange={(e) => { setFiliereId(e.target.value); setNiveauId(""); setOptionId(""); setSelectedIds(new Set()); }} className={inputClass} data-testid="inscription-definitive-filiere">
             <option value="">Sélectionner</option>
             {FILIERES.filter((f) => f.statut === "actif").map((f) => <option key={f.id} value={f.id}>{f.code} — {f.nom}</option>)}
           </select>
@@ -144,16 +156,27 @@ export default function InscriptionDefinitivePage() {
           </div>
           <div>
             <label htmlFor="inscription-definitive-champ-3" className="block text-xs font-medium text-muted-foreground mb-1.5">Niveau *</label>
-            <select id="inscription-definitive-champ-3" value={niveauId} onChange={(e) => { setNiveauId(e.target.value); setSelectedIds(new Set()); }} disabled={!filiereId} className={cn(inputClass, "disabled:opacity-50")} data-testid="inscription-definitive-niveau">
+            <select id="inscription-definitive-champ-3" value={niveauId} onChange={(e) => { setNiveauId(e.target.value); setOptionId(""); setSelectedIds(new Set()); }} disabled={!filiereId} className={cn(inputClass, "disabled:opacity-50")} data-testid="inscription-definitive-niveau">
               <option value="">Sélectionner</option>
               {niveauxFiliere.map((n) => <option key={n.id} value={n.id}>{n.nom} ({n.alias})</option>)}
             </select>
           </div>
         </div>
-        <div>
-          <label htmlFor="inscription-definitive-champ-4" className="block text-xs font-medium text-muted-foreground mb-1.5">Spécialité *</label>
-          <input id="inscription-definitive-champ-4" value={specialite} onChange={(e) => setSpecialite(e.target.value)} placeholder="Obligatoire pour la confirmation définitive" className={inputClass} data-testid="inscription-definitive-specialite" />
-        </div>
+        {optionsNiveau.length > 0 ? (
+          <div>
+            <label htmlFor="inscription-definitive-option" className="block text-xs font-medium text-muted-foreground mb-1.5">Option (spécialité) *</label>
+            <select id="inscription-definitive-option" value={optionId} onChange={(e) => { setOptionId(e.target.value); setSelectedIds(new Set()); }} className={inputClass} data-testid="inscription-definitive-option">
+              <option value="">Sélectionner</option>
+              {optionsNiveau.map((o) => <option key={o.id} value={o.id}>{o.code} — {o.intitule}</option>)}
+            </select>
+            <p className="text-[11px] text-muted-foreground mt-1">Les étudiants sélectionnés rejoignent la classe de cette option ; la spécialité imprimée est son intitulé.</p>
+          </div>
+        ) : (
+          <div>
+            <label htmlFor="inscription-definitive-champ-4" className="block text-xs font-medium text-muted-foreground mb-1.5">Spécialité *</label>
+            <input id="inscription-definitive-champ-4" value={specialite} onChange={(e) => setSpecialite(e.target.value)} placeholder="Obligatoire pour la confirmation définitive" className={inputClass} data-testid="inscription-definitive-specialite" />
+          </div>
+        )}
       </div>
 
       <div className="bg-card border border-border rounded-xl overflow-hidden" style={{ boxShadow: "var(--shadow-sm)" }}>

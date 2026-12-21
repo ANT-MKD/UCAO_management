@@ -17,6 +17,7 @@ import {
   type NouvelleActionPortefeuilleInput,
 } from "@/data/portefeuilleCoursStore";
 import { cn, formatShortDate } from "@/lib/utils";
+import { ueDansLaClasse } from "@/data/optionNiveauStore";
 
 const inputClass = "w-full px-3 py-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-primary/30";
 
@@ -53,9 +54,9 @@ export default function MiseAJourCoursEtudiantPage() {
   const coursDisponibles = useMemo(() => {
     return ECS.filter((ec) => {
       const ue = UES.find((u) => u.id === ec.ueId);
-      return !!ue && ue.filiereId === filiereId && ue.niveau === niveau?.alias && ue.semestre === semestre?.alias;
+      return !!ue && ue.filiereId === filiereId && ue.niveau === niveau?.alias && ue.semestre === semestre?.alias && ueDansLaClasse(ue, classeId);
     }).map((ec) => ({ ec, ue: UES.find((u) => u.id === ec.ueId)! }));
-  }, [ECS, UES, filiereId, niveau, semestre]);
+  }, [ECS, UES, filiereId, niveau, semestre, classeId]);
 
   // Ajouter cours : recherche libre parmi tous les étudiants (un redoublant qui reprend un
   // seul EC d'un niveau déjà quitté n'est pas membre de cette classe). Supprimer cours : par

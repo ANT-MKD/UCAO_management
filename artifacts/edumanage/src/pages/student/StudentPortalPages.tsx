@@ -7,6 +7,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useStudentStore, useSeances, useNotes, usePaiementsByEtudiant, useReleves, useCahiers, useAnneeActuelle, useInscriptions } from "@/hooks/useStudentStore";
 import { FILIERES, SEMESTRES } from "@/data/mockData";
 import { useUes, useEcs } from "@/hooks/useCurriculumStore";
+import { ueDansLaClasse } from "@/data/optionNiveauStore";
 import type { UeRecord, EcRecord } from "@/data/curriculumStore";
 import { DataTable, type Column } from "@/components/admin/DataTable";
 import { computeBulletin, libelleResultatUe, ueAcquise } from "@/data/bulletinEngine";
@@ -1506,8 +1507,8 @@ export function StudentCoursPage() {
   const [tri, setTri] = useState<"nom" | "progression" | "credits">("nom");
 
   const mesUes = useMemo(
-    () => ues.filter((u) => u.filiereId === student?.filiereId && u.niveau === student?.niveau).sort((a, b) => a.semestre.localeCompare(b.semestre) || a.code.localeCompare(b.code)),
-    [ues, student?.filiereId, student?.niveau],
+    () => ues.filter((u) => u.filiereId === student?.filiereId && u.niveau === student?.niveau && ueDansLaClasse(u, student?.classeId)).sort((a, b) => a.semestre.localeCompare(b.semestre) || a.code.localeCompare(b.code)),
+    [ues, student?.filiereId, student?.niveau, student?.classeId],
   );
   const semestres = useMemo(() => Array.from(new Set(mesUes.map((u) => u.semestre))), [mesUes]);
   const profsDisponibles = useMemo(() => {
@@ -1916,8 +1917,8 @@ export function StudentAbsencesPage() {
   const [matiereFiltre, setMatiereFiltre] = useState("");
 
   const mesUes = useMemo(
-    () => ues.filter((u) => u.filiereId === student?.filiereId && u.niveau === student?.niveau).sort((a, b) => a.semestre.localeCompare(b.semestre)),
-    [ues, student?.filiereId, student?.niveau],
+    () => ues.filter((u) => u.filiereId === student?.filiereId && u.niveau === student?.niveau && ueDansLaClasse(u, student?.classeId)).sort((a, b) => a.semestre.localeCompare(b.semestre)),
+    [ues, student?.filiereId, student?.niveau, student?.classeId],
   );
   const semestres = useMemo(() => Array.from(new Set(mesUes.map((u) => u.semestre))), [mesUes]);
   // Par défaut : le semestre le plus avancé où l'étudiant a déjà été pointé (le semestre en cours).

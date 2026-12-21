@@ -42,7 +42,9 @@ function Apercu({ analyse }: { analyse: AnalyseMaquette }) {
     <div className="max-h-80 overflow-auto border border-border rounded-xl" data-testid="maquette-ues">
       {semestres.map((numero) => {
         const ues = analyse.ues.filter((u) => u.semestre === numero);
-        const credits = analyse.creditsParSemestre.find((c) => c.semestre === numero)?.credits ?? 0;
+        // Niveau à options : crédits de chaque option (tronc commun compris).
+        const credits = analyse.creditsParSemestre.filter((c) => c.semestre === numero)
+          .map((c) => (c.option ? `${c.option} ${c.credits}` : String(c.credits))).join(" · ") || "0";
         return (
           <div key={numero}>
             <p className="sticky top-0 bg-muted/90 backdrop-blur px-3 py-1.5 text-xs font-semibold text-foreground flex justify-between">
@@ -55,6 +57,7 @@ function Apercu({ analyse }: { analyse: AnalyseMaquette }) {
                   <div className="flex items-center justify-between gap-3">
                     <span>
                       <span className="font-mono text-xs font-bold text-primary mr-2">{u.code}</span>
+                      {u.optionCode && <span className="text-[10px] font-mono font-semibold px-1.5 py-0.5 mr-2 rounded-md bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300" title="UE de cette option">{u.optionCode}</span>}
                       <span className="font-medium">{u.libelle}</span>
                       <span className="text-muted-foreground"> · {u.type} · {u.credits} crédit{u.credits > 1 ? "s" : ""}</span>
                     </span>

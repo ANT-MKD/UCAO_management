@@ -176,7 +176,10 @@ export function resoudreClasse(d: Designation): { classe: ClassePedagogiqueRecor
   if (!trouvee && d.programme && d.niveau && annee) {
     const filiere = trouverFiliere(d.programme);
     const niveau = filiere && trouverNiveau(filiere.id, d.niveau);
-    if (filiere && niveau) trouvee = classes.find((c) => c.filiereId === filiere.id && c.niveau === niveau.alias);
+    // Niveau à options (L3 Sciences de Gestion) : plusieurs classes, seule la ligne « Classe : »
+    // désigne celle de l'option.
+    const candidates = filiere && niveau ? classes.filter((c) => c.filiereId === filiere.id && c.niveau === niveau.alias) : [];
+    if (candidates.length === 1) trouvee = candidates[0];
   }
   if (trouvee?.cloturee) return { erreur: `La classe ${trouvee.nom} est clôturée : aucun étudiant ne peut y être inscrit.` };
   if (trouvee) return { classe: trouvee };

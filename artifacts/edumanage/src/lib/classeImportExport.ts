@@ -1,8 +1,9 @@
 import * as XLSX from "xlsx";
 import { FILIERES, NIVEAUX } from "@/data/mockData";
 import { upsertClasse, type ClassePedagogiqueRecord } from "@/data/structureStore";
+import { getOptionById, normaliserCodeOption, optionsDuNiveau } from "@/data/optionNiveauStore";
 
-const HEADERS = ["Nom de la classe", "Filière (code)", "Niveau", "Effectif max", "Année", "Délégué"] as const;
+const HEADERS = ["Nom de la classe", "Filière (code)", "Niveau", "Option (code)", "Effectif max", "Année", "Délégué"] as const;
 
 const DIACRITICS_RE = new RegExp("[\\u0300-\\u036f]", "g");
 
@@ -26,7 +27,7 @@ function get(raw: Record<string, unknown>, ...aliases: string[]): unknown {
 export function downloadClasseTemplate() {
   const sample: (string | number)[][] = [
     [...HEADERS],
-    ["L1-INFO-C", "LPIG", "L1", 40, "2025-2026", ""],
+    ["LPIG1-25/26", "LPIG", "L1", "", 40, "2025-2026", ""],
   ];
   const ws = XLSX.utils.aoa_to_sheet(sample);
   const wb = XLSX.utils.book_new();
@@ -38,6 +39,7 @@ export interface ParsedClasseRow {
   nom: string;
   filiereId: string;
   niveauId: string;
+  optionId?: string;
   max: number;
   annee: string;
   delegue?: string;
@@ -63,12 +65,18 @@ export async function parseClasseExcel(file: File): Promise<ParsedClasseRow[]> {
     if (!filiere) continue;
     const niveau = NIVEAUX.find((n) => n.filiereId === filiere.id && n.alias.toLowerCase() === niveauAlias.toLowerCase());
     if (!niveau) continue;
+    // Niveau à options (L3 Sciences de Gestion) : la classe est celle d'une option connue.
+    const options = optionsDuNiveau(niveau.id);
+    const codeOption = normaliserCodeOption(str(get(raw, "option")));
+    const option = options.find((o) => o.code === codeOption);
+    if (options.length > 0 && !option) continue;
 
     const maxTxt = str(get(raw, "effectif max", "max"));
     rows.push({
       nom,
       filiereId: filiere.id,
       niveauId: niveau.id,
+      optionId: option?.id,
       max: parseInt(maxTxt) || 40,
       annee,
       delegue: str(get(raw, "delegue", "délégué")) || undefined,
@@ -86,6 +94,7 @@ export function exportClassesToExcel(classes: ClassePedagogiqueRecord[]) {
     "Nom de la classe": c.nom,
     Filière: c.filiere,
     Niveau: c.niveau,
+    Option: getOptionById(c.optionId)?.code ?? "",
     Effectif: c.inscrits,
     "Effectif max": c.max,
     Année: c.annee,

@@ -10,6 +10,8 @@ import { useStudentStore } from "@/hooks/useStudentStore";
 import { registerBasculeAnnee, nextNiveau, nomClasseStandard } from "@/data/studentStore";
 import { useAuth } from "@/contexts/AuthContext";
 import { cn } from "@/lib/utils";
+import { getOptionById, optionsDuNiveau } from "@/data/optionNiveauStore";
+import { useOptionsNiveau } from "@/hooks/useOptionNiveauStore";
 
 const inputClass = "w-full px-3 py-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-primary/30";
 
@@ -36,6 +38,9 @@ export default function BasculeAnneePage() {
   const [anneeCible, setAnneeCible] = useState("");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
+  // Niveau cible à options (L2 → L3 Sciences de Gestion) : option choisie pour chaque étudiant.
+  const [optionParEtudiant, setOptionParEtudiant] = useState<Record<string, string>>({});
+  useOptionsNiveau();
 
   const cohorteChoisie = !!filiereId && !!niveauId && !!annee;
 
@@ -53,22 +58,37 @@ export default function BasculeAnneePage() {
   };
 
   const niveauCible = NIVEAUX.find((n) => n.id === niveauCibleId);
-  const peutSoumettre = selectedIds.size > 0 && !!niveauCible && !!anneeCible;
+  const optionsCible = optionsDuNiveau(niveauCibleId);
+  const etudiantsSelectionnes = etudiants.filter((e) => selectedIds.has(e.classeId));
 
-  const resolveClasseCibleId = (): string | undefined => {
-    const dispo = classes.filter((c) => c.filiereId === filiereId && c.niveau === niveauCible?.alias && c.annee === anneeCible && !c.cloturee);
+  /** Option proposée : celle que l'étudiant suit déjà (redoublant de L3), sinon aucune. */
+  const optionProposee = (etudiantId: string, classeId: string): string => {
+    const actuelle = getOptionById(classes.find((c) => c.id === classeId)?.optionId);
+    return optionsCible.find((o) => o.id === actuelle?.id || o.code === actuelle?.code)?.id ?? "";
+  };
+  const optionDe = (e: { id: string; classeId: string }) => optionParEtudiant[e.id] ?? optionProposee(e.id, e.classeId);
+  const sansOption = optionsCible.length > 0 ? etudiantsSelectionnes.filter((e) => !optionDe(e)).length : 0;
+  const peutSoumettre = selectedIds.size > 0 && !!niveauCible && !!anneeCible && sansOption < etudiantsSelectionnes.length;
+
+  const resolveClasseCibleId = (optionId?: string): string | undefined => {
+    const dispo = classes.filter((c) => c.filiereId === filiereId && c.niveau === niveauCible?.alias && c.annee === anneeCible && !c.cloturee
+      && (c.optionId ?? "") === (optionId ?? ""));
     if (dispo.length === 0) return undefined;
     return [...dispo].sort((a, b) => (b.max - b.inscrits) - (a.max - a.inscrits))[0].id;
   };
 
-  const classeCibleManquante = !!niveauCible && !!anneeCible && !resolveClasseCibleId();
+  // Classes cibles à créer : une par option (niveau à options), sinon la classe du niveau.
+  const optionsSansClasse = niveauCible && anneeCible ? optionsCible.filter((o) => !resolveClasseCibleId(o.id)) : [];
+  const classeCibleManquante = !!niveauCible && !!anneeCible && (optionsCible.length > 0 ? optionsSansClasse.length > 0 : !resolveClasseCibleId());
 
   const handleCreerClasseCible = () => {
     if (!niveauCible) return;
     const filiere = FILIERES.find((f) => f.id === filiereId);
-    const nom = nomClasseStandard(filiere?.code ?? "", niveauCible.alias, anneeCible);
-    const created = upsertClasse({ nom, filiereId, niveauId: niveauCible.id, max: 40, annee: anneeCible });
-    toast.success(`Classe ${created.nom} créée pour ${anneeCible}`);
+    for (const option of optionsCible.length > 0 ? optionsSansClasse : [undefined]) {
+      const nom = nomClasseStandard(filiere?.code ?? "", niveauCible.alias, anneeCible, option?.code);
+      const created = upsertClasse({ nom, filiereId, niveauId: niveauCible.id, optionId: option?.id, max: 40, annee: anneeCible });
+      toast.success(`Classe ${created.nom} créée pour ${anneeCible}`);
+    }
   };
 
   const toggle = (id: string) => {
@@ -81,33 +101,36 @@ export default function BasculeAnneePage() {
 
   const handleSave = () => {
     if (!peutSoumettre || !niveauCible) return;
-    const classeCibleId = resolveClasseCibleId();
-    if (!classeCibleId) {
-      toast.error(`Aucune classe pédagogique disponible pour ${niveauCible.alias} en ${anneeCible} dans cette filière.`);
+    if (classeCibleManquante) {
+      toast.error(`Aucune classe pédagogique disponible pour ${niveauCible.alias}${optionsSansClasse.length > 0 ? ` option ${optionsSansClasse.map((o) => o.code).join(", ")}` : ""} en ${anneeCible} dans cette filière.`);
       return;
     }
-    const classeCible = classes.find((c) => c.id === classeCibleId);
     setSaving(true);
     try {
       let count = 0;
-      for (const classeId of selectedIds) {
-        const roster = etudiants.filter((e) => e.classeId === classeId);
-        for (const etu of roster) {
-          registerBasculeAnnee({
-            etudiantId: etu.id,
-            annee: anneeCible,
-            filiereId,
-            classeId: classeCibleId,
-            niveau: niveauCible.alias,
-            statut: "actif",
-            soldeDu: etu.soldeDu,
-            effectuePar: currentUser?.name ?? "Administration",
-          });
-          count += 1;
-        }
+      let ignores = 0;
+      const classesCibles = new Set<string>();
+      for (const etu of etudiantsSelectionnes) {
+        const optionId = optionsCible.length > 0 ? optionDe(etu) : undefined;
+        if (optionsCible.length > 0 && !optionId) { ignores += 1; continue; }
+        const classeCibleId = resolveClasseCibleId(optionId);
+        if (!classeCibleId) { ignores += 1; continue; }
+        registerBasculeAnnee({
+          etudiantId: etu.id,
+          annee: anneeCible,
+          filiereId,
+          classeId: classeCibleId,
+          niveau: niveauCible.alias,
+          statut: "actif",
+          soldeDu: etu.soldeDu,
+          effectuePar: currentUser?.name ?? "Administration",
+        });
+        classesCibles.add(classes.find((c) => c.id === classeCibleId)?.nom ?? "");
+        count += 1;
       }
-      toast.success(`${count} étudiant(s) basculé(s) vers ${classeCible?.nom} (${anneeCible})`);
+      toast.success(`${count} étudiant(s) basculé(s) vers ${[...classesCibles].join(", ")} (${anneeCible})${ignores > 0 ? ` — ${ignores} sans option choisie, non basculé(s)` : ""}`);
       setSelectedIds(new Set());
+      setOptionParEtudiant({});
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Bascule impossible");
     } finally {
@@ -195,15 +218,57 @@ export default function BasculeAnneePage() {
             {classeCibleManquante && niveauCible && (
               <div className="mx-5 mt-4 p-3 bg-amber-50 dark:bg-amber-950 border border-amber-200 dark:border-amber-900 rounded-xl flex items-center justify-between gap-3 flex-wrap">
                 <p className="text-xs text-amber-700 dark:text-amber-300">
-                  Aucune classe {niveauCible.alias} n&apos;existe encore pour {anneeCible} dans cette filière.
+                  {optionsCible.length > 0
+                    ? `Classe ${niveauCible.alias} manquante pour ${anneeCible} : option ${optionsSansClasse.map((o) => o.code).join(", ")}.`
+                    : `Aucune classe ${niveauCible.alias} n'existe encore pour ${anneeCible} dans cette filière.`}
                 </p>
                 <button
                   onClick={handleCreerClasseCible}
                   className="px-3 py-1.5 text-xs font-medium bg-amber-600 text-white rounded-lg hover:bg-amber-700 transition-colors whitespace-nowrap"
                   data-testid="bascule-annee-creer-classe-cible"
                 >
-                  Créer la classe {niveauCible.alias} {anneeCible}
+                  {optionsCible.length > 0 ? `Créer ${optionsSansClasse.length > 1 ? "les classes" : "la classe"} ${optionsSansClasse.map((o) => o.code).join(", ")}` : `Créer la classe ${niveauCible.alias} ${anneeCible}`}
                 </button>
+              </div>
+            )}
+
+            {optionsCible.length > 0 && etudiantsSelectionnes.length > 0 && (
+              <div className="mx-5 mt-4 border border-border rounded-xl overflow-hidden" data-testid="bascule-annee-options">
+                <div className="px-4 py-3 bg-muted/40 flex items-center justify-between gap-3 flex-wrap">
+                  <p className="text-xs text-foreground">
+                    <span className="font-semibold">{niveauCible?.alias} a des options :</span> choisissez celle de chaque étudiant ({sansOption} sans option, non basculé{sansOption > 1 ? "s" : ""}).
+                  </p>
+                  <select
+                    aria-label="Appliquer une option à tous"
+                    value=""
+                    onChange={(e) => { const v = e.target.value; if (v) setOptionParEtudiant(Object.fromEntries(etudiantsSelectionnes.map((etu) => [etu.id, v]))); }}
+                    className="px-2 py-1.5 text-xs border border-border rounded-lg bg-background"
+                  >
+                    <option value="">Appliquer à tous…</option>
+                    {optionsCible.map((o) => <option key={o.id} value={o.id}>{o.code} — {o.intitule}</option>)}
+                  </select>
+                </div>
+                <table className="w-full text-sm">
+                  <tbody>
+                    {etudiantsSelectionnes.map((etu) => (
+                      <tr key={etu.id} className="border-t border-border">
+                        <td className="px-4 py-2 text-foreground">{etu.prenom} {etu.nom} <span className="text-xs text-muted-foreground">({etu.classe})</span></td>
+                        <td className="px-4 py-2 w-72">
+                          <select
+                            aria-label={`Option de ${etu.prenom} ${etu.nom}`}
+                            value={optionDe(etu)}
+                            onChange={(e) => setOptionParEtudiant((prev) => ({ ...prev, [etu.id]: e.target.value }))}
+                            className="w-full px-2 py-1.5 text-xs border border-border rounded-lg bg-background"
+                            data-testid={`bascule-annee-option-${etu.id}`}
+                          >
+                            <option value="">Option à choisir</option>
+                            {optionsCible.map((o) => <option key={o.id} value={o.id}>{o.code} — {o.intitule}</option>)}
+                          </select>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
 

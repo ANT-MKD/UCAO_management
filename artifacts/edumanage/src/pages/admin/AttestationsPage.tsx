@@ -19,7 +19,7 @@ import {
 import { buildPrintDocumentHtml, faitALe } from "@/lib/printDocument";
 import { documentScolaireHtml, echapperHtml, enteteScolaireActif, phraseSoussigne, signataireDe } from "@/lib/enteteDocuments";
 import { corpsModeleHtml, valeursDesChamps, type ModeleAttestation, type ValeursAttestation } from "@/lib/modelesAttestations";
-import { getEtudiants } from "@/data/studentStore";
+import { getEtudiants, getInscriptionsByEtudiant } from "@/data/studentStore";
 import { getClasses } from "@/data/structureStore";
 import { getNiveauById } from "@/data/niveauStore";
 import { DECISION_LABELS } from "@/data/deliberationStore";
@@ -29,6 +29,7 @@ import { estActionInterdite } from "@/data/motifBlocageStore";
 import { useAuth } from "@/contexts/AuthContext";
 import { formatDate, formatCFA, cn } from "@/lib/utils";
 import { formatNote } from "@/lib/notes";
+import { getOptionById } from "@/data/optionNiveauStore";
 
 const ACTION_IMPRESSION: Record<AttestationType, string> = {
   scolarite: "impression_certificat_scolarite",
@@ -70,6 +71,9 @@ export function valeursPourAttestation(entry: AttestationRecord, contexte?: Cont
     classe: entry.classe,
     niveau: contexte?.niveau ?? (classe ? getNiveauById(classe.niveauId)?.nom : undefined),
     filiere: entry.filiere,
+    // Spécialité de l'inscription de l'année, sinon l'option de la classe (L3 Sciences de Gestion).
+    specialite: getInscriptionsByEtudiant(entry.etudiantId).find((i) => i.annee === entry.annee)?.specialite?.trim()
+      || getOptionById(classe?.optionId)?.intitule,
     annee: entry.annee,
     etablissement: etab.nom,
     signataire: signataireDe(getSignatureConfig(entry.type)) ?? undefined,
