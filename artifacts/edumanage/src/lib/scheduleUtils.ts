@@ -11,9 +11,12 @@ export interface SeanceSlot {
   classe?: string;
   salle?: string;
   ec?: string;
+  /** Clé du cours commun : les séances d'un même cours commun partagent la salle et le
+   * professeur sans conflit. */
+  seanceCommune?: string;
 }
 
-export type ConflictType = "salle" | "prof" | "classe" | "cahier";
+export type ConflictType = "salle" | "prof" | "classe" | "cahier" | "commun";
 
 export interface ScheduleConflict {
   type: ConflictType;
@@ -48,15 +51,19 @@ export function sameDayOverlap(
 export function detectScheduleConflicts(
   seances: SeanceSlot[],
   candidate: SeanceSlot,
-  excludeId?: string,
+  /** Séance(s) ignorées : celle qu'on déplace, ou toutes celles de son cours commun. */
+  excludeId?: string | ReadonlySet<string>,
 ): ScheduleConflict[] {
   const conflicts: ScheduleConflict[] = [];
-  const others = seances.filter((s) => s.id !== excludeId && s.id !== candidate.id);
+  const exclues = typeof excludeId === "string" ? new Set([excludeId]) : excludeId ?? new Set<string>();
+  const others = seances.filter((s) => !exclues.has(s.id) && s.id !== candidate.id);
 
   for (const s of others) {
     if (!sameDayOverlap(candidate, s)) continue;
+    // Même cours commun : une seule salle et un seul professeur pour ses classes.
+    const memeCours = !!candidate.seanceCommune && s.seanceCommune === candidate.seanceCommune;
 
-    if (s.salleId === candidate.salleId) {
+    if (!memeCours && s.salleId === candidate.salleId) {
       conflicts.push({
         type: "salle",
         seanceId: s.id,
@@ -66,7 +73,7 @@ export function detectScheduleConflicts(
     // Même enseignant : par identifiant quand les deux séances l'ont (deux homonymes ne se
     // bloquent pas l'un l'autre), sinon par nom complet comme avant.
     const memeProf = s.profId && candidate.profId ? s.profId === candidate.profId : s.prof === candidate.prof;
-    if (memeProf) {
+    if (!memeCours && memeProf) {
       conflicts.push({
         type: "prof",
         seanceId: s.id,

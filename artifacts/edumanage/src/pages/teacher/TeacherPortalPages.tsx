@@ -23,6 +23,7 @@ import { ENSEIGNANTS, ANNEES_ACADEMIQUES } from "@/data/mockData";
 import { buildTeacherCourses } from "@/lib/teacherCourseUtils";
 import { mondayOf, matchesProf, dateToJour, type EnseignantRecord } from "@/lib/teacherUtils";
 import { libelleSemaine } from "@/lib/scheduleUtils";
+import { estSeanceCommune, uneSeanceParGroupe } from "@/lib/coursCommuns";
 import { addRallonge, type RallongeStatut } from "@/data/rallongeStore";
 import { useRallonges } from "@/hooks/useRallongeStore";
 import { useTeacherAbsences } from "@/hooks/useTeacherAbsenceStore";
@@ -58,11 +59,14 @@ export function TeacherDashboardPage() {
 
   const thisWeekMonday = mondayOf(new Date().toISOString().slice(0, 10));
   const weekSeances = useMemo(
-    () => (myTeacher ? seances.filter((s) => matchesProf(myTeacher, s.prof, s.profId) && s.semaineDu === thisWeekMonday).sort((a, b) => a.jour - b.jour || a.heureDebut.localeCompare(b.heureDebut)) : []),
+    // Un cours commun (plusieurs classes ensemble) est un seul créneau pour le professeur.
+    () => (myTeacher ? uneSeanceParGroupe(seances.filter((s) => matchesProf(myTeacher, s.prof, s.profId) && s.semaineDu === thisWeekMonday)).sort((a, b) => a.jour - b.jour || a.heureDebut.localeCompare(b.heureDebut)) : []),
     [seances, myTeacher, thisWeekMonday],
   );
   const todayJourNum = new Date().getDay();
   const todaySeances = useMemo(() => weekSeances.filter((s) => s.jour === todayJourNum), [weekSeances, todayJourNum]);
+  const classesDuCours = (s: { id: string; classe: string; seanceCommune?: string }) =>
+    estSeanceCommune(s, seances) ? `Commun ${seances.filter((x) => x.seanceCommune === s.seanceCommune).map((x) => x.classe).join(" + ")}` : s.classe;
 
   const mineEcs = useMemo(() => (myTeacher ? ecs.filter((e) => matchesProf(myTeacher, e.responsable, e.responsableId)) : []), [ecs, myTeacher]);
   const courses = useMemo(() => (myTeacher ? buildTeacherCourses(myTeacher, seances, ecs, ues, classes, annee) : []), [myTeacher, seances, ecs, ues, classes, annee]);
@@ -168,7 +172,7 @@ export function TeacherDashboardPage() {
                   <span className="text-xs font-bold text-primary bg-primary/10 px-2 py-1 rounded-lg flex-shrink-0">{s.heureDebut}</span>
                   <div className="flex-1 min-w-0">
                     <div className="text-sm font-semibold text-foreground truncate">{s.ec}</div>
-                    <div className="text-xs text-muted-foreground truncate">{s.classe} · Salle {s.salle}</div>
+                    <div className="text-xs text-muted-foreground truncate">{classesDuCours(s)} · Salle {s.salle}</div>
                   </div>
                   <ChevronRightIcon size={14} className="text-muted-foreground flex-shrink-0" />
                 </div>
@@ -312,7 +316,7 @@ export function TeacherDashboardPage() {
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="text-sm font-semibold text-foreground truncate">{s.ec}</div>
-                    <div className="text-xs text-muted-foreground truncate">{s.classe} · Salle {s.salle}</div>
+                    <div className="text-xs text-muted-foreground truncate">{classesDuCours(s)} · Salle {s.salle}</div>
                   </div>
                 </div>
               ))}
@@ -354,7 +358,7 @@ export function TeacherSchedulePage() {
   const displayDayIdxs = weekViewMode === "jour" ? [todayJourNum - 1] : [0, 1, 2, 3, 4, 5];
 
   const weekSeances = useMemo(
-    () => (myTeacher ? seances.filter((s) => matchesProf(myTeacher, s.prof, s.profId) && s.semaineDu === weekMonday) : []),
+    () => (myTeacher ? uneSeanceParGroupe(seances.filter((s) => matchesProf(myTeacher, s.prof, s.profId) && s.semaineDu === weekMonday)) : []),
     [seances, myTeacher, weekMonday],
   );
   const weekEvenements = useMemo(
@@ -368,7 +372,9 @@ export function TeacherSchedulePage() {
       return {
         id: s.id, jour: s.jour, heureDebut: s.heureDebut, heureFin: s.heureFin,
         colorHex: typeRecord?.couleur ?? FALLBACK_COLOR, title: s.ec,
-        lines: [s.classe, s.salle], testId: `mon-edt-seance-${s.id}`,
+        // Cours commun : « Commun LSG3-MO + LSG3-RH ».
+        lines: [estSeanceCommune(s, seances) ? `Commun ${seances.filter((x) => x.seanceCommune === s.seanceCommune).map((x) => x.classe).join(" + ")}` : s.classe, s.salle],
+        testId: `mon-edt-seance-${s.id}`,
       };
     }),
     ...weekEvenements
@@ -381,7 +387,7 @@ export function TeacherSchedulePage() {
           lines: [e.classe, e.salle].filter((v): v is string => !!v), dashed: true,
         };
       }),
-  ], [weekSeances, weekEvenements, typesSeance, weekDays]);
+  ], [weekSeances, weekEvenements, typesSeance, weekDays, seances]);
 
   return (
     <div className="space-y-4">

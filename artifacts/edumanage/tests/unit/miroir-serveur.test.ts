@@ -849,10 +849,38 @@ describe("miroir de l'emploi du temps : séances et événements", () => {
     const { seance } = b.S.addSeance({ ecId: "ec-qualite", classeId: "cl-l1", salleId: "salle-a1", prof: "Mamadou KANE", profId: "en-kane", jour: 3, semaineDu: "2026-11-02", heureDebut: "14:00", heureFin: "16:00", type: "TD" });
     await b.miroir.attendreEnvois();
     expect(b.envois).toEqual([{ table: "seances", operation: "upsert", donnees: [{ id: seance!.id, ec: "Qualité", ec_id: "ec-qualite", classe: "LQHSE1-26/27", classe_id: "cl-l1", jour: 3,
-      semaine_du: "2026-11-02", heure_debut: "14:00", heure_fin: "16:00", salle: "RDC 1A", salle_id: "salle-a1", prof: "Mamadou KANE", prof_id: "en-kane", type: "TD", annee: "2026-2027" }] }]);
+      semaine_du: "2026-11-02", heure_debut: "14:00", heure_fin: "16:00", salle: "RDC 1A", salle_id: "salle-a1", prof: "Mamadou KANE", prof_id: "en-kane", type: "TD", annee: "2026-2027",
+      seance_commune: null }] }]);
     expect(b.S.annulerSeance(seance!.id, "Professeur en mission", ADMIN).ok).toBe(true);
     await b.miroir.attendreEnvois();
     expect(b.envois.at(-1)).toEqual({ table: "seances", operation: "delete", donnees: [seance!.id] });
+  });
+
+  it("cours commun : ses séances partent ensemble ; une classe qui le quitte n'envoie que le retrait de sa séance", async () => {
+    const CLASSE_B = { ...CLASSE, id: "cl-l1-b", nom: "LQHSE1-B-26/27" };
+    const tables = { ...base(), classes: [CLASSE, CLASSE_B] };
+    // Ce que fait la base en retirant la séance : la dernière classe redevient une séance ordinaire.
+    const b = await avecBase(tables, (table, operation) => {
+      if (table === "seances" && operation === "delete") for (const l of tables.seances ?? []) l.seance_commune = null;
+      return null;
+    });
+    await b.miroir.chargerMiroirs();
+    const { seances } = b.S.addSeance({ ecId: "ec-qualite", classeId: "cl-l1", salleId: "salle-a1", prof: "Mamadou KANE", profId: "en-kane", jour: 3, semaineDu: "2026-11-02",
+      heureDebut: "14:00", heureFin: "16:00", type: "CM", communAvec: [{ classeId: "cl-l1-b", ecId: "ec-qualite" }] });
+    const [principale, autre] = seances!;
+    await b.miroir.attendreEnvois();
+    expect(b.envois).toEqual([{ table: "seances", operation: "upsert", donnees: [
+      expect.objectContaining({ id: principale.id, classe_id: "cl-l1", seance_commune: principale.id }),
+      expect.objectContaining({ id: autre.id, classe_id: "cl-l1-b", seance_commune: principale.id }),
+    ] }]);
+    b.envois.length = 0;
+    b.lectures.length = 0;
+    expect(b.S.annulerSeance(principale.id, "", ADMIN, { seulementCetteClasse: true }).ok).toBe(true);
+    await b.miroir.attendreEnvois();
+    // Changer la clé de la séance restante avant ce retrait l'opposerait à la séance retirée.
+    expect(b.envois).toEqual([{ table: "seances", operation: "delete", donnees: [principale.id] }]);
+    expect(b.lectures).toContain("seances");
+    expect(b.S.getSeances()).toEqual([expect.objectContaining({ id: autre.id, classe: "LQHSE1-B-26/27", seanceCommune: "" })]);
   });
 
   it("un événement sans classe ni salle part avec des liens vides, et revient tel quel", async () => {

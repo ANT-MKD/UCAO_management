@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { PageHeader } from "@/components/admin/PageHeader";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCahiers } from "@/hooks/useStudentStore";
-import { validateCahier, getCahierStatsForEc } from "@/data/studentStore";
+import { validateCahier, getCahierStatsForEc, nombreCahiersFreres } from "@/data/studentStore";
 import { cn, formatDate, formatShortDate } from "@/lib/utils";
 import { LIBELLE_ETAT_SEANCE, LIBELLE_STATUT_CAHIER } from "@/lib/cahierLibelles";
 
@@ -39,8 +39,11 @@ export default function CahierDetailPage({ id }: { id: string }) {
 
   function act(approve: boolean) {
     if (!currentUser || !c) return;
+    // Cours commun : le cahier des autres classes du même cours suit la même décision.
+    const freres = nombreCahiersFreres(c.id);
     const pointage = validateCahier(c.id, currentUser.id, approve);
-    toast.success(approve ? `Cahier validé${pointage ? ` — pointage de ${pointage.volumePointe} h en attente de confirmation` : ""}` : "Cahier rejeté");
+    const avec = freres > 0 ? ` pour les ${freres + 1} classes du cours commun` : "";
+    toast.success(approve ? `Cahier validé${avec}${pointage ? ` — pointage de ${pointage.volumePointe} h en attente de confirmation` : ""}` : `Cahier rejeté${avec}`);
   }
 
   return (

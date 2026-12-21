@@ -190,7 +190,7 @@ export default function StudentDashboardPage() {
                 >
                   <span className="text-xs font-bold text-primary bg-primary/10 px-2 py-1 rounded-lg flex-shrink-0">{s.heureDebut}</span>
                   <div className="flex-1 min-w-0">
-                    <div className="text-sm font-semibold text-foreground truncate">{s.ec}</div>
+                    <div className="text-sm font-semibold text-foreground truncate">{s.ec}{s.seanceCommune && <span className="ml-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">Cours commun</span>}</div>
                     <div className="text-xs text-muted-foreground truncate">Salle {s.salle} · {s.prof}</div>
                   </div>
                   <ChevronRight size={14} className="text-muted-foreground flex-shrink-0" />
@@ -348,7 +348,7 @@ export default function StudentDashboardPage() {
                       <span className="text-[10px] text-muted-foreground mt-1">{JOURS[s.jour] ?? s.jour}</span>
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="text-sm font-semibold text-foreground truncate">{s.ec}</div>
+                      <div className="text-sm font-semibold text-foreground truncate">{s.ec}{s.seanceCommune && <span className="ml-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">Cours commun</span>}</div>
                       <div className="text-xs text-muted-foreground truncate">Salle {s.salle} · {s.prof}</div>
                     </div>
                     <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full flex-shrink-0" style={{ background: tc.bg, color: tc.text }}>{s.type}</span>

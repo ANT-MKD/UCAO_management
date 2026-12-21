@@ -40,6 +40,9 @@ export interface EcRecord {
   vht: number;
   responsable: string;
   responsableId?: string;
+  /** Clé partagée par les EC d'options différentes enseignés ensemble (cours commun, ex. Anglais
+   * des Affaires 3 en MO et en RH) ; vide sinon. Chaque EC garde ses heures et ses crédits. */
+  coursCommun?: string;
 }
 
 interface CurriculumStore {
@@ -247,6 +250,14 @@ export function upsertEc(payload: EcPayload, id?: string): EcRecord {
   recalcUeNbEc(payload.ueId);
   persist();
   return ec;
+}
+
+/** Cours communs : ces EC partagent la clé `cle` (sans clé, ils ne sont plus communs). La
+ * maquette ne change pas. */
+export function definirCoursCommun(ids: readonly string[], cle: string | undefined): void {
+  const choisis = new Set(ids);
+  store.ecs = store.ecs.map((e) => (choisis.has(e.id) ? { ...e, coursCommun: cle || undefined } : e));
+  persist();
 }
 
 export function deleteEc(id: string) {

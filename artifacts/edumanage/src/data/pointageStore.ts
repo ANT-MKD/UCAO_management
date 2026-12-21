@@ -22,6 +22,14 @@ export interface PointageRecord {
   statut: PointageStatut;
   motifRejet?: string;
   createdAt: string;
+  /** Faux pour la séance secondaire d'un cours commun : ses heures comptent pour sa classe, mais
+   * le professeur est payé une seule fois pour le cours (jamais sur un décompte). Absent = payé. */
+  remunere?: boolean;
+}
+
+/** Pointage qui entre dans un décompte (tous, sauf celui d'une séance secondaire de cours commun). */
+export function pointageRemunere(p: Pick<PointageRecord, "remunere">): boolean {
+  return p.remunere !== false;
 }
 
 const listeners = new Set<() => void>();
@@ -144,6 +152,8 @@ export interface CahierPourPointage {
   typeSeance: string;
   salleId: string;
   ec: string;
+  /** Faux pour le cahier d'une séance secondaire de cours commun (pointage non payé). */
+  remunere?: boolean;
 }
 
 /** Cahier de séance validé → pointage « en attente » : le professeur a déjà déclaré la séance
@@ -174,6 +184,7 @@ export function creerPointageDepuisCahier(cahier: CahierPourPointage, teacherId:
     remarque: `Créé depuis le cahier de séance validé — ${cahier.ec}`,
     statut: "soumis",
     createdAt: new Date().toISOString(),
+    remunere: cahier.remunere !== false,
   };
   store.push(record);
   persist();
