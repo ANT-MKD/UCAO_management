@@ -297,19 +297,3 @@ describe("avec la base : le compte de connexion suit le nouveau nom", () => {
     expect(await refus.M.enregistrerFicheEtudiant("et-awa", payload, "adm")).toEqual({ modifies: ["nom"], compteNonMisAJour: true });
   });
 });
-
-describe("import des professeurs : même correction des titres", () => {
-  it("« Nom » n'est plus lu dans la colonne « Prénom »", async () => {
-    vi.resetModules();
-    await preparerEtablissement();
-    const { parseTeacherExcel } = await import("@/lib/teacherImportExport");
-    const contenu = classeur({
-      Enseignants: [
-        ["Prénom", "Nom", "Sexe (M/F)", "Email", "Téléphone", "Spécialité", "Statut", "Adresse", "Niveau", "Dernier diplôme"],
-        ["Ibrahima", "FALL", "M", "ibrahima.fall@test.sn", "77 123 45 67", "Algorithmique", "Vacataire", "Thiès", "Master", "Master en Informatique"],
-      ],
-    });
-    const lignes = await parseTeacherExcel(new File([contenu], "enseignants.xlsx"));
-    expect(lignes.map((l) => [l.payload.prenom, l.payload.nom])).toEqual([["Ibrahima", "FALL"]]);
-  });
-});

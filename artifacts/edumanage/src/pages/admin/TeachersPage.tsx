@@ -8,7 +8,11 @@ import { DataTable, Column } from "@/components/admin/DataTable";
 import { UserAvatar } from "@/components/admin/UserAvatar";
 import { useTeachers } from "@/hooks/useTeacherStore";
 import type { TeacherRecord } from "@/data/teacherStore";
-import { downloadTeacherTemplate, parseTeacherExcel, importTeacherRows, exportTeachersToExcel } from "@/lib/teacherImportExport";
+import {
+  analyserFichierEnseignants, exporterListeEnseignants, telechargerModeleEnseignants, type AnalyseImportEnseignants,
+} from "@/lib/teacherImportExport";
+import { ImportEnseignantsModal } from "@/components/admin/ImportEnseignantsModal";
+import { useEtablissement } from "@/hooks/useEtablissementStore";
 import { useAuth } from "@/contexts/AuthContext";
 import { formatCFA } from "@/lib/utils";
 import { SuppressionFichesModal, type FicheASupprimer } from "@/components/admin/SuppressionFichesModal";
@@ -49,20 +53,37 @@ export default function TeachersPage() {
   const enseignants = useTeachers();
   const specialites = useMemo(() => [...new Set(enseignants.map((e) => e.specialite))], [enseignants]);
 
+  const etablissement = useEtablissement();
+  const [importation, setImportation] = useState<{ analyse: AnalyseImportEnseignants; nomFichier: string } | null>(null);
+
   const handleImportFile = async (file: File | undefined) => {
-    if (!file || !currentUser) return;
+    if (!file) return;
     try {
-      const rows = await parseTeacherExcel(file);
-      if (rows.length === 0) {
-        toast.error("Aucune ligne valide trouvée dans le fichier.");
-        return;
-      }
-      const created = importTeacherRows(rows, currentUser.id);
-      toast.success(`${created.length} enseignant(s) ajouté(s).`);
+      setImportation({ analyse: await analyserFichierEnseignants(file), nomFichier: file.name });
     } catch {
-      toast.error("Échec de l'import. Vérifiez le format du fichier Excel.");
+      toast.error("Fichier illisible : enregistrez-le au format Excel (.xlsx) à partir du modèle.");
     } finally {
       if (importInputRef.current) importInputRef.current.value = "";
+    }
+  };
+
+  const exporter = async (liste: TeacherRecord[]) => {
+    if (liste.length === 0) {
+      toast.error("Aucun enseignant à exporter.");
+      return;
+    }
+    try {
+      await exporterListeEnseignants(liste, etablissement.nom);
+    } catch {
+      toast.error("L'export n'a pas pu être préparé. Réessayez.");
+    }
+  };
+
+  const telechargerModele = async () => {
+    try {
+      await telechargerModeleEnseignants(etablissement.nom);
+    } catch {
+      toast.error("Le modèle n'a pas pu être préparé. Réessayez.");
     }
   };
 
@@ -136,14 +157,14 @@ export default function TeachersPage() {
         subtitle={`${filteredData.length} enseignant(s) affiché(s)`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <button onClick={downloadTeacherTemplate} className="flex items-center gap-1.5 px-3 py-2 border border-border rounded-xl text-xs hover:bg-muted transition-colors text-muted-foreground" title="Télécharger le modèle Excel">
+            <button onClick={() => void telechargerModele()} className="flex items-center gap-1.5 px-3 py-2 border border-border rounded-xl text-xs hover:bg-muted transition-colors text-muted-foreground" title="Télécharger le modèle « Liste des enseignants » à remplir" data-testid="teacher-modele">
               <FileSpreadsheet size={13} /> Modèle
             </button>
             <label className="flex items-center gap-1.5 px-3 py-2 border border-border rounded-xl text-xs hover:bg-muted transition-colors text-muted-foreground cursor-pointer" title="Importer via Excel">
               <Upload size={13} /> Importer
               <input ref={importInputRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={(e) => handleImportFile(e.target.files?.[0])} data-testid="teacher-import-input" />
             </label>
-            <button onClick={() => exportTeachersToExcel(filteredData)} className="flex items-center gap-1.5 px-3 py-2 border border-border rounded-xl text-xs hover:bg-muted transition-colors text-muted-foreground" title="Exporter la liste affichée">
+            <button onClick={() => void exporter(filteredData)} className="flex items-center gap-1.5 px-3 py-2 border border-border rounded-xl text-xs hover:bg-muted transition-colors text-muted-foreground" title="Exporter la liste affichée (même présentation que le modèle)" data-testid="teacher-export">
               <Download size={13} /> Exporter
             </button>
             <button onClick={() => setLocation("/admin/teachers/new")} className="flex items-center gap-2 px-4 py-2 bg-primary text-white rounded-xl text-sm font-medium hover:bg-primary/90 transition-colors">
@@ -226,7 +247,7 @@ export default function TeachersPage() {
         renderBulkActions={(ids) => (
           <>
             <button
-              onClick={() => exportTeachersToExcel(enseignants.filter((e) => ids.includes(e.id)))}
+              onClick={() => void exporter(enseignants.filter((e) => ids.includes(e.id)))}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border text-xs font-medium hover:bg-muted transition-colors"
               data-testid="bulk-export-teachers"
             >
@@ -244,6 +265,15 @@ export default function TeachersPage() {
           </>
         )}
       />
+
+      {importation && currentUser && (
+        <ImportEnseignantsModal
+          analyse={importation.analyse}
+          nomFichier={importation.nomFichier}
+          acteurId={currentUser.id}
+          onClose={() => setImportation(null)}
+        />
+      )}
 
       {aSupprimer && currentUser && (
         <SuppressionFichesModal
