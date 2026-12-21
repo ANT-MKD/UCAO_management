@@ -14,10 +14,15 @@ function str(v: unknown): string {
   return v == null ? "" : String(v).trim();
 }
 
+/** Titre exact d'abord (« Nom » n'est jamais lu dans « Prénom », qui le contient), puis un titre
+ * qui contient l'alias (« Téléphone portable »). */
 function get(raw: Record<string, unknown>, ...aliases: string[]): unknown {
   const entries = Object.entries(raw).map(([k, v]) => [normalizeHeader(k), v] as const);
-  for (const a of aliases) {
-    const hit = entries.find(([k]) => k === normalizeHeader(a) || k.includes(normalizeHeader(a)));
+  const cles = aliases.map(normalizeHeader);
+  const exact = entries.find(([k]) => cles.includes(k));
+  if (exact) return exact[1];
+  for (const a of cles) {
+    const hit = entries.find(([k]) => k.includes(a));
     if (hit) return hit[1];
   }
   return "";

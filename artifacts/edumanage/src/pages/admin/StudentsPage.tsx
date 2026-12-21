@@ -11,10 +11,13 @@ import { FILIERES } from "@/data/mockData";
 import { useStudentStore, useAnneeActuelle, useAnneesAcademiques, useAllInscriptions } from "@/hooks/useStudentStore";
 import { useClasses } from "@/hooks/useStructureStore";
 import { setEtudiantsAccess, type EtudiantRecord } from "@/data/studentStore";
-import { downloadStudentTemplate, parseStudentExcel, importStudentRows, exportStudentsToExcel } from "@/lib/studentImportExport";
+import { analyserFichierEtudiants, exporterListeEtudiants, type AnalyseImport } from "@/lib/studentImportExport";
 import { formatCFA } from "@/lib/utils";
 import { useAuth } from "@/contexts/AuthContext";
 import { SuppressionFichesModal, type FicheASupprimer } from "@/components/admin/SuppressionFichesModal";
+import { ImportEtudiantsModal } from "@/components/admin/ImportEtudiantsModal";
+import { ModeleListeModal } from "@/components/admin/ModeleListeModal";
+import { useEtablissement } from "@/hooks/useEtablissementStore";
 
 type Etudiant = EtudiantRecord;
 
@@ -55,21 +58,30 @@ export default function StudentsPage() {
   const inscriptions = useAllInscriptions();
   const importInputRef = useRef<HTMLInputElement>(null);
 
+  const etablissement = useEtablissement();
+  const [importation, setImportation] = useState<{ analyse: AnalyseImport; nomFichier: string } | null>(null);
+  const [modeleOuvert, setModeleOuvert] = useState(false);
+
   const handleImportFile = async (file: File | undefined) => {
     if (!file) return;
     try {
-      const rows = await parseStudentExcel(file);
-      if (rows.length === 0) {
-        toast.error("Aucune ligne valide trouvée dans le fichier.");
-        return;
-      }
-      const { created, echecs, comptesNonOuverts } = await importStudentRows(rows);
-      toast.success(`${created.length} étudiant(s) préinscrit(s)${echecs > 0 ? ` — ${echecs} ligne(s) en échec` : ""}.`);
-      if (comptesNonOuverts > 0) toast.error(`${comptesNonOuverts} compte(s) de connexion n'ont pas pu être ouverts.`);
+      setImportation({ analyse: await analyserFichierEtudiants(file), nomFichier: file.name });
     } catch {
-      toast.error("Échec de l'import. Vérifiez le format du fichier Excel.");
+      toast.error("Fichier illisible : enregistrez-le au format Excel (.xlsx) à partir du modèle.");
     } finally {
       if (importInputRef.current) importInputRef.current.value = "";
+    }
+  };
+
+  const exporter = async (liste: EtudiantRecord[]) => {
+    if (liste.length === 0) {
+      toast.error("Aucun étudiant à exporter.");
+      return;
+    }
+    try {
+      await exporterListeEtudiants(liste, etablissement.nom);
+    } catch {
+      toast.error("L'export n'a pas pu être préparé. Réessayez.");
     }
   };
   const anneesAcademiques = useAnneesAcademiques();
@@ -184,7 +196,7 @@ export default function StudentsPage() {
     },
     { key: "classe", header: "Classe", render: (r) => <span className="text-xs font-semibold px-2 py-0.5 bg-muted rounded-lg">{r.classe}</span> },
     { key: "filiere", header: "Filière", render: (r) => <span className="text-xs text-muted-foreground">{r.filiere}</span> },
-    { key: "sexe", header: "Sexe", render: (r) => <span className="text-xs text-muted-foreground">{r.sexe === "M" ? "Masculin" : "Féminin"}</span> },
+    { key: "sexe", header: "Sexe", render: (r) => <span className="text-xs text-muted-foreground">{r.sexe === "M" ? "Masculin" : r.sexe === "F" ? "Féminin" : "—"}</span> },
     { key: "annee", header: "Année", render: (r) => <span className="text-xs text-muted-foreground">{r.annee}</span> },
     { key: "statut", header: "Statut", render: (r) => <StatusBadge status={r.statut} /> },
     {
@@ -216,7 +228,12 @@ export default function StudentsPage() {
           >
             <RefreshCw size={14} />
           </button>
-          <button onClick={(e) => e.stopPropagation()} className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-primary transition-colors" title="Modifier">
+          <button
+            onClick={(e) => { e.stopPropagation(); setLocation(`/admin/students/${r.id}/modifier`); }}
+            className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-primary transition-colors"
+            title="Modifier la fiche"
+            data-testid={`student-edit-${r.id}`}
+          >
             <Pencil size={14} />
           </button>
         </div>
@@ -353,14 +370,14 @@ export default function StudentsPage() {
         subtitle={`${etudiants.length} étudiants — année ${anneeActuelle}`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <button onClick={downloadStudentTemplate} className="flex items-center gap-1.5 px-3 py-2 border border-border rounded-xl text-xs hover:bg-muted transition-colors text-muted-foreground" title="Télécharger le modèle Excel">
+            <button onClick={() => setModeleOuvert(true)} className="flex items-center gap-1.5 px-3 py-2 border border-border rounded-xl text-xs hover:bg-muted transition-colors text-muted-foreground" title="Télécharger le modèle Excel" data-testid="student-template">
               <FileSpreadsheet size={13} /> Modèle
             </button>
             <label className="flex items-center gap-1.5 px-3 py-2 border border-border rounded-xl text-xs hover:bg-muted transition-colors text-muted-foreground cursor-pointer" title="Importer via Excel">
               <Upload size={13} /> Importer
               <input ref={importInputRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={(e) => handleImportFile(e.target.files?.[0])} data-testid="student-import-input" />
             </label>
-            <button onClick={() => exportStudentsToExcel(filteredData)} className="flex items-center gap-1.5 px-3 py-2 border border-border rounded-xl text-xs hover:bg-muted transition-colors text-muted-foreground" title="Exporter la liste affichée">
+            <button onClick={() => void exporter(filteredData)} className="flex items-center gap-1.5 px-3 py-2 border border-border rounded-xl text-xs hover:bg-muted transition-colors text-muted-foreground" title="Exporter la liste affichée (une feuille par classe)" data-testid="student-export">
               <Download size={13} /> Exporter
             </button>
             <button
@@ -424,7 +441,7 @@ export default function StudentsPage() {
         renderBulkActions={(ids, clearSelection) => (
           <>
             <button
-              onClick={() => exportStudentsToExcel(etudiants.filter((e) => ids.includes(e.id)))}
+              onClick={() => void exporter(etudiants.filter((e) => ids.includes(e.id)))}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border text-xs font-medium hover:bg-muted transition-colors"
               data-testid="bulk-export-students"
             >
@@ -464,6 +481,23 @@ export default function StudentsPage() {
           acteurId={currentUser.id}
           onClose={() => setASupprimer(null)}
           onTermine={(supprimes) => setSelectedIds((avant) => new Set([...avant].filter((id) => !supprimes.includes(id))))}
+        />
+      )}
+      {importation && currentUser && (
+        <ImportEtudiantsModal
+          analyse={importation.analyse}
+          nomFichier={importation.nomFichier}
+          acteurId={currentUser.id}
+          onClose={() => setImportation(null)}
+        />
+      )}
+      {modeleOuvert && (
+        <ModeleListeModal
+          classes={classes}
+          anneeActuelle={anneeActuelle}
+          classeParDefaut={classeFilter}
+          institut={etablissement.nom}
+          onClose={() => setModeleOuvert(false)}
         />
       )}
     </div>

@@ -276,7 +276,7 @@ export default function StudentDossierPage({ id }: StudentDossierPageProps) {
           <button onClick={() => setLocation(`/admin/paiements/new`)} className="flex items-center gap-1.5 px-3 py-2 bg-primary text-white rounded-xl text-xs font-medium hover:bg-primary/90 transition-colors">
             <CreditCard size={13} /> Paiement
           </button>
-          <button onClick={() => setLocation(`/admin/students/new`)} className="flex items-center gap-1.5 px-3 py-2 border border-border rounded-xl text-xs font-medium hover:bg-muted transition-colors">
+          <button onClick={() => setLocation(`/admin/students/${student.id}/modifier`)} className="flex items-center gap-1.5 px-3 py-2 border border-border rounded-xl text-xs font-medium hover:bg-muted transition-colors" data-testid="dossier-modifier">
             <Edit size={13} /> Modifier
           </button>
         </div>
@@ -309,7 +309,7 @@ export default function StudentDossierPage({ id }: StudentDossierPageProps) {
                 {[
                   { label: "Prénom", value: student.prenom },
                   { label: "Nom", value: student.nom },
-                  { label: "Sexe", value: student.sexe === "M" ? "Masculin" : "Féminin" },
+                  { label: "Sexe", value: student.sexe === "M" ? "Masculin" : student.sexe === "F" ? "Féminin" : "—" },
                   { label: "Date de naissance", value: formatDate(student.dateNaissance) },
                   { label: "Lieu de naissance", value: student.lieuNaissance },
                   { label: "Nationalité", value: student.nationalite },

@@ -10,3 +10,9 @@ export function telephoneValide(valeur: string): boolean {
 }
 
 export const TELEPHONE_EXEMPLE = "+221 77 123 45 67";
+
+/** Adresse e-mail facultative : vide acceptée, sinon « nom@domaine.ext » sans espace. */
+export function emailValide(valeur: string): boolean {
+  const t = valeur.trim();
+  return !t || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t);
+}

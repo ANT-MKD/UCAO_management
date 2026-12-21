@@ -63,7 +63,7 @@ export function valeursPourAttestation(entry: AttestationRecord, contexte?: Cont
   return {
     nom: entry.etudiant,
     matricule: entry.matricule,
-    sexe: fiche?.sexe,
+    sexe: fiche?.sexe || undefined,
     dateNaissance: fiche?.dateNaissance,
     lieuNaissance: fiche?.lieuNaissance,
     nationalite: fiche?.nationalite,
