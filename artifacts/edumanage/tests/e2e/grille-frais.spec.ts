@@ -66,4 +66,32 @@ test.describe("grille tarifaire", () => {
     await expect(page.getByText(`Grille remplacée : ${ids.autreCode} — `)).toBeVisible();
     await expect(page.locator('[data-testid^="grille-frais-row-"]')).toHaveCount(2);
   });
+
+  test("dates des échéances : le même jour chaque mois, visibles dans la grille ; date de fin corrigée d'un clic", async ({ page }) => {
+    await preparerDonnees(page);
+    const id = await page.evaluate(async () => {
+      const G = await import("/src/data/grilleFraisStore.ts");
+      const M = await import("/src/data/mockData.ts");
+      const S = await import("/src/data/studentStore.ts");
+      return G.upsertGrilleFrais({
+        filiereId: M.FILIERES.find((f) => f.code === "LPIG")!.id, niveau: "L1", annee: S.getAnneeActuelle(), modeleFraisId: "mf-seed-2",
+        lignes: [{ id: "l-scolarite", intitule: "Scolarité", montant: 360000, modalite: "echeances", nbEcheances: 8, dateDebut: "2025-11-10", dateLimite: "2026-07-10" }],
+      }).id;
+    });
+    await connecter(page, "ADM-TEST", MDP_ADMIN);
+    await page.goto("/admin/grille-frais");
+    await page.getByTestId(`grille-frais-editer-${id}`).click();
+
+    const dates = page.getByTestId("grille-ligne-dates-l-scolarite");
+    await expect(dates).toContainText("10/11/2025 · 10/12/2025 · 10/01/2026 · 10/02/2026 · 10/03/2026 · 10/04/2026 · 10/05/2026 · 10/06/2026");
+    await expect(dates).toContainText("avant la date fin saisie (10/07/2026)");
+    await page.getByTestId("grille-ligne-corriger-fin-l-scolarite").click();
+    await expect(page.getByTestId("grille-ligne-date-fin-l-scolarite")).toHaveValue("2026-06-10");
+    await expect(page.getByTestId("grille-ligne-corriger-fin-l-scolarite")).toHaveCount(0);
+
+    // Trop d'échéances pour tenir dans l'année : refusé avant d'enregistrer.
+    await page.getByTestId("grille-ligne-date-fin-l-scolarite").fill("");
+    await page.getByTestId("grille-ligne-echeances-l-scolarite").fill("12");
+    await expect(page.getByText("La dernière échéance tomberait le 10 oct. 2026")).toBeVisible();
+  });
 });

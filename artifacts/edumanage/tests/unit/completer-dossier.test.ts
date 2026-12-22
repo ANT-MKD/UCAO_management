@@ -178,7 +178,7 @@ describe("frais de l'année d'un étudiant importé", () => {
     const reglee = q.find((p) => p.montant > 0)!;
     expect(reglee).toMatchObject({ montant: 250000, moyen: "Wave", reference: "W-001" });
     expect(reglee.lignes?.map((l) => l.label)).toEqual(["Inscription", "Scolarité — Échéance 1/3 (10/11/2025)"]);
-    expect(q.filter((p) => p.montant === 0).map((p) => p.rubrique)).toEqual(expect.arrayContaining(["Scolarité — Échéance 2/3 (09/02/2026)", "Scolarité — Échéance 3/3 (10/05/2026)"]));
+    expect(q.filter((p) => p.montant === 0).map((p) => p.rubrique)).toEqual(expect.arrayContaining(["Scolarité — Échéance 2/3 (10/02/2026)", "Scolarité — Échéance 3/3 (10/05/2026)"]));
     expect(e.S.getEtudiantById(fatou.id)?.soldeDu).toBe(400000);
   });
 
