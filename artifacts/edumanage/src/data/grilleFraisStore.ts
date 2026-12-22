@@ -23,8 +23,8 @@ export interface LigneGrilleFrais {
   nbEcheances?: number;
   /** Date de la première échéance — date complète ISO ("2026-11-10"). Les lignes saisies avant le
    * passage à la date complète gardent l'ancien format "JJ/MM", résolu via resoudreDateGrille().
-   * Absente = échéances mensuelles consécutives se terminant à dateLimite. Présente avec dateLimite
-   * = les échéances sont réparties uniformément entre les deux dates. */
+   * Absente = échéances mensuelles consécutives se terminant à dateLimite. Présente = les échéances
+   * tombent le même jour du mois à partir de cette date, sans dépasser dateLimite. */
   dateDebut?: string;
   /** Date de la dernière échéance — date complète ISO, ou "JJ/MM" pour les lignes anciennes. */
   dateLimite?: string;
@@ -51,12 +51,32 @@ export interface EcheanceCalculee {
   index: number;
   date: string;
   montant: number;
+  /** La grille ne donne pas de date : `date` vaut aujourd'hui, à ne pas présenter comme l'échéance. */
+  dateADefinir?: true;
 }
 
-function addMonthsIso(dateStr: string, months: number): string {
-  const d = new Date(`${dateStr}T12:00:00`);
-  d.setMonth(d.getMonth() + months);
-  return d.toISOString().slice(0, 10);
+/** Même jour, `mois` mois plus tard (ou plus tôt) ; le 31 devient le dernier jour d'un mois court. */
+function decalerMois(iso: string, mois: number): string {
+  const [annee, m, jour] = iso.split("-").map(Number);
+  const rang = annee * 12 + (m - 1) + mois;
+  const an = Math.floor(rang / 12);
+  const moisCible = rang - an * 12;
+  const dernierJour = new Date(Date.UTC(an, moisCible + 1, 0)).getUTCDate();
+  return `${String(an).padStart(4, "0")}-${String(moisCible + 1).padStart(2, "0")}-${String(Math.min(jour, dernierJour)).padStart(2, "0")}`;
+}
+
+/** `n` échéances le même jour du mois à partir de `debut` : chaque mois, ou tous les 2, 3… mois si
+ * la période le permet (3 échéances du 10/11 au 10/05 : 10/11, 10/02, 10/05), sans dépasser `fin`.
+ * Undefined si la période est trop courte pour `n` mois différents. */
+function echeancesMemeJour(debut: string, fin: string | undefined, n: number): string[] | undefined {
+  let pas = 1;
+  if (fin) {
+    const rang = (iso: string) => Number(iso.slice(0, 4)) * 12 + Number(iso.slice(5, 7));
+    const ecart = rang(fin) - rang(debut);
+    const moisPleins = decalerMois(debut, ecart) <= fin ? ecart : ecart - 1;
+    pas = Math.floor(moisPleins / (n - 1));
+  }
+  return pas >= 1 ? Array.from({ length: n }, (_, i) => decalerMois(debut, i * pas)) : undefined;
 }
 
 /** Répartit `total` en `n` parts entières, en ajoutant le reliquat d'arrondi aux premières parts. */
@@ -145,38 +165,33 @@ export function decalerLigneGrille(ligne: LigneGrilleFrais, nbAnnees: number): L
   };
 }
 
-/** Calcule les échéances réelles (date + montant) d'une ligne en modalité "echeances". Si des
- * échéances personnalisées ont été définies (date + montant par échéance), elles priment sur le
- * partage automatique. Sinon, le montant est réparti sur nbEcheances : si une dateDebut est
- * définie, les échéances sont espacées uniformément entre dateDebut et dateLimite ; sinon
- * (comportement historique) elles tombent sur des mois consécutifs se terminant à dateLimite.
- * Une ligne "avant_inscription", ou sans dateLimite exploitable, renvoie une échéance unique. */
 /** Nombre d'échéances effectif d'une ligne — la longueur des échéances personnalisées si elles
  * existent, sinon nbEcheances. Sert à afficher "Échéance X/Y" de façon cohérente dans les deux cas. */
 export function nbEcheancesEffectif(ligne: LigneGrilleFrais): number {
   return ligne.echeancesPersonnalisees?.length ?? ligne.nbEcheances ?? 1;
 }
 
+/** Calcule les échéances réelles (date + montant) d'une ligne en modalité "echeances". Les échéances
+ * personnalisées (date + montant) priment. Sinon le montant est réparti sur nbEcheances :
+ * - avec une dateDebut, le même jour du mois à partir d'elle (voir echeancesMemeJour) ; si la période
+ *   est trop courte pour cela, à intervalles égaux entre dateDebut et dateLimite ;
+ * - sans dateDebut, chaque mois en remontant depuis dateLimite.
+ * Sans aucune date, une échéance unique « à définir ». */
 export function calculerEcheances(ligne: LigneGrilleFrais, anneeScolaire: string): EcheanceCalculee[] {
   if (ligne.echeancesPersonnalisees && ligne.echeancesPersonnalisees.length > 0) {
-    return ligne.echeancesPersonnalisees.map((e, i) => ({ index: i + 1, date: e.date, montant: e.montant }));
+    return ligne.echeancesPersonnalisees.map((e, i) => ({ index: i + 1, date: e.date, montant: e.montant, ...(e.date ? {} : { dateADefinir: true as const }) }));
   }
   const n = Math.max(1, ligne.nbEcheances ?? 1);
-  const dateFinale = ligne.dateLimite ? resoudreDateGrille(anneeScolaire, ligne.dateLimite) : undefined;
-  if (n <= 1 || !dateFinale) {
-    return [{ index: 1, date: dateFinale ?? new Date().toISOString().slice(0, 10), montant: ligne.montant }];
+  const debut = ligne.dateDebut ? resoudreDateGrille(anneeScolaire, ligne.dateDebut) : undefined;
+  const fin = ligne.dateLimite ? resoudreDateGrille(anneeScolaire, ligne.dateLimite) : undefined;
+  if (!debut && !fin) {
+    return [{ index: 1, date: new Date().toISOString().slice(0, 10), montant: ligne.montant, dateADefinir: true }];
   }
-  const montants = splitMontantEgal(ligne.montant, n);
-  const dateInitiale = ligne.dateDebut ? resoudreDateGrille(anneeScolaire, ligne.dateDebut) : undefined;
-  if (dateInitiale) {
-    const dates = evenlySpacedDates(dateInitiale, dateFinale, n);
-    return montants.map((montant, i) => ({ index: i + 1, date: dates[i], montant }));
-  }
-  return montants.map((montant, i) => ({
-    index: i + 1,
-    date: addMonthsIso(dateFinale, -(n - 1 - i)),
-    montant,
-  }));
+  if (n === 1) return [{ index: 1, date: fin ?? debut!, montant: ligne.montant }];
+  const dates = debut
+    ? echeancesMemeJour(debut, fin, n) ?? evenlySpacedDates(debut, fin!, n)
+    : Array.from({ length: n }, (_, i) => decalerMois(fin!, i - (n - 1)));
+  return splitMontantEgal(ligne.montant, n).map((montant, i) => ({ index: i + 1, date: dates[i], montant }));
 }
 
 /** Aucune grille préchargée : chaque grille est saisie (ou importée) par l'administration. */

@@ -10,19 +10,19 @@ import { PageHeader } from "@/components/admin/PageHeader";
 import { StatusBadge } from "@/components/admin/StatusBadge";
 import { FILIERES, NIVEAUX } from "@/data/mockData";
 import { registerNewEtudiant, scolariteAnterieure, type EtudiantRecord } from "@/data/studentStore";
-import { emettreFraisInscription, fraisDeLaGrille } from "@/data/fraisInscription";
+import { dateEcheanceLisible, emettreFraisInscription, fraisDeLaGrille, libelleEcheance, type EcheanceGrille } from "@/data/fraisInscription";
 import { apercuMatricule, ouvrirCompteEtudiant, reserverMatricule, useApercuMatricule } from "@/data/inscriptionEtudiant";
 import { useClasses } from "@/hooks/useStructureStore";
 import { useAnneesAcademiques } from "@/hooks/useStudentStore";
 import { useModelesFrais, useModesPaiementFinance } from "@/hooks/useFinanceSettingsStore";
 import { useGrillesFrais } from "@/hooks/useGrilleFraisStore";
-import { getGrilleFrais, getModelesFraisDisponibles, calculerEcheances, nbEcheancesEffectif, type LigneGrilleFrais } from "@/data/grilleFraisStore";
+import { getGrilleFrais, getModelesFraisDisponibles, calculerEcheances, nbEcheancesEffectif } from "@/data/grilleFraisStore";
 import {
   SERIES_BAC, STATUTS_INSCRIPTION, TYPES_ADMISSION, DOCUMENTS_INSCRIPTION,
   STATUTS_PAIEMENT,
   generateMotDePasse,
 } from "@/lib/inscriptionConstants";
-import { cn, formatCFA, formatShortDate } from "@/lib/utils";
+import { cn, formatCFA } from "@/lib/utils";
 import { toast } from "sonner";
 
 const TAILLE_MAX_PHOTO_OCTETS = 400 * 1024;
@@ -185,13 +185,12 @@ export default function AddStudentPage() {
     [grille],
   );
 
-  interface EcheanceAffichee { id: string; ligne: LigneGrilleFrais; index: number; date: string; montant: number }
   const toutesEcheances = useMemo(() => {
     const anneeRef = step3Data?.annee ?? "";
-    const result: EcheanceAffichee[] = [];
+    const result: EcheanceGrille[] = [];
     for (const ligne of lignesEcheancier) {
       for (const ech of calculerEcheances(ligne, anneeRef)) {
-        result.push({ id: `${ligne.id}#${ech.index}`, ligne, index: ech.index, date: ech.date, montant: ech.montant });
+        result.push({ ...ech, id: `${ligne.id}#${ech.index}`, ligne });
       }
     }
     return result;
@@ -209,7 +208,7 @@ export default function AddStudentPage() {
     const lignesAffichees: { label: string; montant: number }[] = lignesObligatoires.map((l) => ({ label: l.intitule, montant: l.montant }));
     for (const e of echeancesSelectionnees) {
       lignesAffichees.push({
-        label: `${e.ligne.intitule} — Échéance ${e.index}/${nbEcheancesEffectif(e.ligne)} (${formatShortDate(e.date)})`,
+        label: libelleEcheance(e, true),
         montant: e.montant,
       });
     }
@@ -705,7 +704,7 @@ export default function AddStudentPage() {
                             return (
                               <label key={id} className="flex items-center gap-2 text-xs cursor-pointer px-2 py-1.5 rounded-lg hover:bg-muted">
                                 <input type="checkbox" checked={selectedEcheanceIds.has(id)} onChange={() => toggleEcheance(id)} className="w-3.5 h-3.5 rounded text-primary" />
-                                <span className="flex-1 text-muted-foreground">Échéance {ech.index}/{nbEcheancesEffectif(l)} — {formatShortDate(ech.date)}</span>
+                                <span className="flex-1 text-muted-foreground">Échéance {ech.index}/{nbEcheancesEffectif(l)} — {dateEcheanceLisible(ech)}</span>
                                 <span className="font-medium">{formatCFA(ech.montant)}</span>
                               </label>
                             );
@@ -737,7 +736,7 @@ export default function AddStudentPage() {
                     <p className="text-xs font-semibold text-muted-foreground">Échéances restantes (facturées, à régler plus tard)</p>
                     {echeancesRestantes.map((e) => (
                       <div key={e.id} className="flex justify-between text-[11px] text-muted-foreground">
-                        <span>{e.ligne.intitule} — Échéance {e.index}/{nbEcheancesEffectif(e.ligne)} ({formatShortDate(e.date)})</span>
+                        <span>{libelleEcheance(e, true)}</span>
                         <span>{formatCFA(e.montant)}</span>
                       </div>
                     ))}
@@ -890,7 +889,7 @@ export default function AddStudentPage() {
                       <p className="text-xs font-semibold text-muted-foreground mb-1">Échéances restantes à régler</p>
                       {echeancesRestantes.map((e) => (
                         <div key={e.id} className="flex justify-between text-[11px] text-muted-foreground">
-                          <span>{e.ligne.intitule} — Échéance {e.index}/{nbEcheancesEffectif(e.ligne)} ({formatShortDate(e.date)})</span>
+                          <span>{libelleEcheance(e, true)}</span>
                           <span>{formatCFA(e.montant)}</span>
                         </div>
                       ))}

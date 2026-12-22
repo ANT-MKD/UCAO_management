@@ -14,6 +14,7 @@ import {
   makeLigneGrilleFraisId,
   calculerEcheances,
   nbEcheancesEffectif,
+  formatDateGrille,
   resoudreDateGrille,
   periodeAnneeScolaire,
   dupliquerGrilleFrais,
@@ -190,6 +191,10 @@ export default function GrilleFraisPage() {
     if (debut && hors(debut)) return `Date début hors de l'année ${annee} (${borne})`;
     if (fin && hors(fin)) return `Date fin hors de l'année ${annee} (${borne})`;
     if (debut && fin && debut >= fin) return "La date de fin doit être après la date de début";
+    const derniere = calculerEcheances(l, annee).at(-1);
+    if (derniere && !derniere.dateADefinir && derniere.date > periode.fin) {
+      return `La dernière échéance tomberait le ${formatDateCourte(derniere.date)}, hors de l'année ${annee} (${borne})`;
+    }
     return null;
   };
 
@@ -534,6 +539,10 @@ export default function GrilleFraisPage() {
                     const personnalisee = !!l.echeancesPersonnalisees && l.echeancesPersonnalisees.length > 0;
                     const arrondiInexact = l.modalite === "echeances" && !personnalisee && !!l.nbEcheances && l.montant % l.nbEcheances !== 0;
                     const erreurDates = erreurDatesLigne(l);
+                    // Dates réellement facturées, visibles avant d'enregistrer la grille.
+                    const echeances = l.modalite === "echeances" && !personnalisee && l.nbEcheances && l.nbEcheances <= 60 ? calculerEcheances(l, annee).filter((e) => !e.dateADefinir) : [];
+                    const derniere = echeances.at(-1)?.date;
+                    const finSaisie = l.dateLimite ? resoudreDateGrille(annee, l.dateLimite) : undefined;
                     return (
                       <Fragment key={l.id}>
                       <tr className="border-b border-border last:border-0 align-top">
@@ -620,7 +629,7 @@ export default function GrilleFraisPage() {
                                 min={periode?.debut}
                                 max={periode?.fin}
                                 className={inputClass}
-                                title="Optionnel — sans date début, les échéances tombent chaque mois avant la date fin"
+                                title="Les échéances tombent le même jour du mois à partir de cette date. Sans date début, elles remontent chaque mois depuis la date fin."
                                 data-testid={`grille-ligne-date-debut-${l.id}`}
                               />
                             )
@@ -677,6 +686,26 @@ export default function GrilleFraisPage() {
                           </div>
                         </td>
                       </tr>
+                      {derniere && !erreurDates && (
+                        <tr className="border-b border-border last:border-0 bg-muted/20">
+                          <td colSpan={7} className="px-4 py-2 text-xs text-muted-foreground" data-testid={`grille-ligne-dates-${l.id}`}>
+                            <span className="font-medium text-foreground">Échéances :</span> {echeances.map((e) => formatDateGrille(e.date)).join(" · ")}
+                            {finSaisie && derniere < finSaisie && (
+                              <span className="block mt-1 text-amber-700 dark:text-amber-300">
+                                La dernière échéance tombe le {formatDateGrille(derniere)}, avant la date fin saisie ({formatDateGrille(finSaisie)}).{" "}
+                                <button
+                                  type="button"
+                                  onClick={() => updateLigne(l.id, { dateLimite: derniere })}
+                                  className="font-medium underline hover:no-underline"
+                                  data-testid={`grille-ligne-corriger-fin-${l.id}`}
+                                >
+                                  Mettre la date fin au {formatDateGrille(derniere)}
+                                </button>
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      )}
                       {personnalisee && (
                         <tr className="border-b border-border last:border-0 bg-muted/20">
                           <td colSpan={7} className="px-4 py-3">

@@ -13,7 +13,7 @@ import { useGrillesFrais } from "@/hooks/useGrilleFraisStore";
 import { useAuth } from "@/contexts/AuthContext";
 import { enregistrerFicheEtudiant } from "@/data/modificationEtudiant";
 import { getModelesFraisDisponibles } from "@/data/grilleFraisStore";
-import { appliquerFraisDeLAnnee, fraisDeLaGrille, libelleEcheance, quittancesDeLAnnee, repartitionFrais } from "@/data/fraisInscription";
+import { appliquerFraisDeLAnnee, dateEcheanceLisible, fraisDeLaGrille, libelleEcheance, quittancesDeLAnnee, repartitionFrais } from "@/data/fraisInscription";
 import { FILIERES } from "@/data/mockData";
 import type { ComplementDossierPayload, EtudiantRecord, FicheEtudiantPayload } from "@/data/studentStore";
 import { DOCUMENTS_INSCRIPTION, SERIES_BAC, TYPES_ADMISSION } from "@/lib/inscriptionConstants";
@@ -474,7 +474,7 @@ function CompleterDossier({ etudiant }: { etudiant: EtudiantRecord }) {
                               <input type="checkbox" checked={echeancesReglees.has(e.id)} className="w-3.5 h-3.5 rounded text-primary" data-testid={`frais-echeance-${e.id}`}
                                 onChange={() => setEcheancesReglees((s) => { const n = new Set(s); if (n.has(e.id)) n.delete(e.id); else n.add(e.id); return n; })} />
                             )}
-                            <span className="flex-1 text-muted-foreground">{libelleEcheance(e)} — {formatShortDate(e.date)}</span>
+                            <span className="flex-1 text-muted-foreground">{libelleEcheance(e)} — {dateEcheanceLisible(e)}</span>
                             <span className="font-medium">{formatCFA(e.montant)}</span>
                           </label>
                         ))}
