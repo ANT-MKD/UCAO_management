@@ -157,7 +157,7 @@ describe("frais de l'année d'un étudiant importé", () => {
     const quittances = F.quittancesDeLAnnee(awa.id, ANNEE_TEST);
     expect(quittances.map((q) => [q.date, q.rubrique, q.montant])).toEqual(expect.arrayContaining([
       ["2025-12-01", "Inscription", 0],
-      ["2025-11-10", "Scolarité — Échéance 1/3", 0],
+      ["2025-11-10", "Scolarité — Échéance 1/3 (10/11/2025)", 0],
     ]));
     expect(quittances).toHaveLength(4);
     expect(e.S.getEtudiantById(awa.id)).toMatchObject({ modeleFraisId: "mf-seed-2", soldeDu: 650000 });
@@ -178,7 +178,7 @@ describe("frais de l'année d'un étudiant importé", () => {
     const reglee = q.find((p) => p.montant > 0)!;
     expect(reglee).toMatchObject({ montant: 250000, moyen: "Wave", reference: "W-001" });
     expect(reglee.lignes?.map((l) => l.label)).toEqual(["Inscription", "Scolarité — Échéance 1/3 (10/11/2025)"]);
-    expect(q.filter((p) => p.montant === 0).map((p) => p.rubrique)).toEqual(expect.arrayContaining(["Scolarité — Échéance 2/3", "Scolarité — Échéance 3/3"]));
+    expect(q.filter((p) => p.montant === 0).map((p) => p.rubrique)).toEqual(expect.arrayContaining(["Scolarité — Échéance 2/3 (09/02/2026)", "Scolarité — Échéance 3/3 (10/05/2026)"]));
     expect(e.S.getEtudiantById(fatou.id)?.soldeDu).toBe(400000);
   });
 

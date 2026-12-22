@@ -1,5 +1,6 @@
 import { ecrireStockage, lireStockage } from "@/lib/stockageLocal";
-import { getGrilleFrais, calculerEcheances, nbEcheancesEffectif } from "./grilleFraisStore";
+import { getGrilleFrais, calculerEcheances } from "./grilleFraisStore";
+import { libelleEcheance } from "./fraisInscription";
 import { getEtudiants, emettreQuittanceBrute, cancelQuittanceEmise } from "./studentStore";
 
 const STORAGE_KEY = "edumanage-emissions-masse-v1";
@@ -151,7 +152,7 @@ export function addEmissionMasse(payload: AddEmissionMassePayload): EmissionMass
             etudiantId: etu.id,
             date: ech.date,
             dateLimite: ech.date,
-            lignes: [{ label: `${ligne.intitule} — Échéance ${ech.index}/${nbEcheancesEffectif(ligne)}`, montant: ech.montant }],
+            lignes: [{ label: libelleEcheance({ ...ech, ligne }, true), montant: ech.montant }],
             reference: `${reference}-${ligne.id}-${ech.index}`,
           }).id,
         );

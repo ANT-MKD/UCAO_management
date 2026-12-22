@@ -8,7 +8,8 @@ import { useStudentStore, usePaiements } from "@/hooks/useStudentStore";
 import { registerPaiement, payerQuittance, debiterAvoir } from "@/data/studentStore";
 import type { EtudiantRecord, PaiementLigne, PaiementRecord } from "@/data/studentStore";
 import { enregistrerEncaissement } from "@/data/encaissementStore";
-import { getGrilleFrais, getModelesFraisDisponibles, calculerEcheances, nbEcheancesEffectif } from "@/data/grilleFraisStore";
+import { getModelesFraisDisponibles } from "@/data/grilleFraisStore";
+import { autresDecoupages, dateEcheanceLisible, fraisDeLaGrille, lignesNouvelleFacture, suiviFraisDeLAnnee, type SuiviFrais } from "@/data/fraisInscription";
 import { useGrillesFrais } from "@/hooks/useGrilleFraisStore";
 import { STATUTS_PAIEMENT } from "@/lib/inscriptionConstants";
 import { useModesPaiementFinance, useModelesFrais } from "@/hooks/useFinanceSettingsStore";
@@ -17,38 +18,26 @@ import { useAuth } from "@/contexts/AuthContext";
 import { montantQuittance } from "@/pages/admin/PaiementsPage";
 import { formatCFA, formatShortDate, moyenPaiementColor, cn } from "@/lib/utils";
 
-/** Une ligne facturable de la facture unique : soit une ligne "avant inscription" entière de la
- * grille tarifaire, soit une échéance individuelle d'une ligne "échéances" (calculée par
- * calculerEcheances, qui respecte les échéances personnalisées si elles existent). */
-interface PayableItem {
-  id: string;
-  label: string;
-  montant: number;
+const AUJOURDHUI = () => new Date().toISOString().slice(0, 10);
+
+function dansTrenteJours(): string {
+  const d = new Date();
+  d.setDate(d.getDate() + 30);
+  return d.toISOString().slice(0, 10);
 }
 
-function getPayableItems(
-  filiereId: string,
-  niveau: string,
-  annee: string,
-  modeleFraisId: string,
-): PayableItem[] {
-  const grille = getGrilleFrais(filiereId, niveau, annee, modeleFraisId);
-  if (!grille) return [];
-  const items: PayableItem[] = [];
-  for (const l of grille.lignes) {
-    if (l.modalite === "avant_inscription") {
-      items.push({ id: l.id, label: l.intitule, montant: l.montant });
-      continue;
-    }
-    for (const ech of calculerEcheances(l, annee)) {
-      items.push({
-        id: `${l.id}#${ech.index}`,
-        label: `${l.intitule} — Échéance ${ech.index}/${nbEcheancesEffectif(l)}`,
-        montant: ech.montant,
-      });
-    }
-  }
-  return items;
+/** Où en est un frais, en clair : « Réglée », « En retard — reste 25 000 F CFA »… */
+function etatLisible(s: SuiviFrais): { texte: string; classe: string } {
+  const reste = s.reste < s.montant ? ` — reste ${formatCFA(s.reste)}` : "";
+  if (s.etat === "reglee") return { texte: "Réglée", classe: "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300" };
+  if (s.etat === "en_retard") return { texte: `En retard${reste}`, classe: "bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300" };
+  if (s.etat === "a_regler") return { texte: `${s.echeance && s.dateLimite ? "À venir" : "À régler"}${reste}`, classe: "bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300" };
+  return { texte: "Pas encore facturée", classe: "bg-muted text-muted-foreground" };
+}
+
+/** Ce que facture une quittance : « Inscription, Scolarité — Échéance 1/8 (10/11/2026) ». */
+function objetQuittance(q: PaiementRecord): string {
+  return q.lignes && q.lignes.length > 0 ? q.lignes.map((l) => l.label).join(", ") : q.rubrique;
 }
 
 const STEP_LABELS = ["Sélectionner l'étudiant", "Facture unique", "Confirmation"];
@@ -72,11 +61,9 @@ export default function AddPaiementPage() {
   const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
   const [montantVerse, setMontantVerse] = useState("");
   const [dateOperation, setDateOperation] = useState(new Date().toISOString().split("T")[0]);
-  const [dateLimite, setDateLimite] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 30);
-    return d.toISOString().split("T")[0];
-  });
+  const [dateLimite, setDateLimite] = useState(dansTrenteJours);
+  /** Date limite choisie à la main : cocher une échéance ne la remplace plus. */
+  const [dateLimiteChoisie, setDateLimiteChoisie] = useState(false);
   const [statutPaiement, setStatutPaiement] = useState("paye");
   const [reference, setReference] = useState("");
   const [classeId, setClasseId] = useState("");
@@ -88,19 +75,33 @@ export default function AddPaiementPage() {
     return modelesFrais.filter((m) => ids.has(m.id));
   }, [selectedStudent, modelesFrais]);
 
-  const grille = selectedStudent && modeleFraisId
-    ? getGrilleFrais(selectedStudent.filiereId, selectedStudent.niveau, selectedStudent.annee, modeleFraisId)
+  const frais = selectedStudent && modeleFraisId
+    ? fraisDeLaGrille(selectedStudent.filiereId, selectedStudent.niveau, selectedStudent.annee, modeleFraisId)
     : undefined;
-
-  const payableItems: PayableItem[] = useMemo(
-    () => (selectedStudent && modeleFraisId ? getPayableItems(selectedStudent.filiereId, selectedStudent.niveau, selectedStudent.annee, modeleFraisId) : []),
-    [selectedStudent, modeleFraisId],
-  );
+  // Relu à chaque affichage : un autre poste a pu facturer ou régler entre-temps (paiements suivis).
+  const suivi: SuiviFrais[] = selectedStudent && frais ? suiviFraisDeLAnnee(selectedStudent.id, selectedStudent.annee, frais, AUJOURDHUI()) : [];
+  const decoupages = selectedStudent && frais ? autresDecoupages(selectedStudent.id, selectedStudent.annee, frais) : [];
+  const aFacturer = suivi.filter((s) => s.etat === "non_facturee" && selectedItemIds.includes(s.id));
 
   useEffect(() => {
     setModeleFraisId(selectedStudent?.modeleFraisId ?? "");
     setSelectedItemIds([]);
+    setDateLimite(dansTrenteJours());
+    setDateLimiteChoisie(false);
   }, [selectedStudent]);
+
+  /** Coche ou décoche un frais : le montant versé suit le total, et la date limite reprend la
+   * première échéance cochée (30 jours sans échéance datée), sauf si elle a été choisie à la main. */
+  const basculerFrais = (id: string) => {
+    const choisis = selectedItemIds.includes(id) ? selectedItemIds.filter((v) => v !== id) : [...selectedItemIds, id];
+    setSelectedItemIds(choisis);
+    const retenus = suivi.filter((s) => s.etat === "non_facturee" && choisis.includes(s.id));
+    setMontantVerse(String(retenus.reduce((s, x) => s + x.montant, 0)));
+    if (!dateLimiteChoisie) {
+      const dates = retenus.flatMap((s) => (s.echeance && !s.echeance.dateADefinir ? [s.echeance.date] : [])).sort();
+      setDateLimite(dates[0] ?? dansTrenteJours());
+    }
+  };
 
   const pendingQuittances = useMemo(() => {
     if (!selectedStudent) return [];
@@ -119,15 +120,8 @@ export default function AddPaiementPage() {
     setStep(2);
   };
 
-  const lignes: PaiementLigne[] = useMemo(
-    () =>
-      payableItems
-        .filter((it) => selectedItemIds.includes(it.id))
-        .map((it) => ({ label: it.label, montant: it.montant })),
-    [payableItems, selectedItemIds],
-  );
-
-  const totalFacture = useMemo(() => lignes.reduce((s, l) => s + l.montant, 0), [lignes]);
+  const lignes: PaiementLigne[] = aFacturer.map((s) => ({ label: s.libelleFacture, montant: s.montant }));
+  const totalFacture = lignes.reduce((s, l) => s + l.montant, 0);
 
   const needsClasse = statutPaiement === "paye" && !selectedStudent?.classeId;
 
@@ -188,7 +182,11 @@ export default function AddPaiementPage() {
       setTimeout(() => setLocation(`/admin/paiements/${selectedQuittance.id}`), 1500);
       return;
     }
-    if (lignes.length === 0) return;
+    // Relu au moment de valider : refusé si un frais choisi vient d'être facturé par un autre poste.
+    const lignesFacture = frais
+      ? lignesNouvelleFacture(suiviFraisDeLAnnee(selectedStudent.id, selectedStudent.annee, frais, AUJOURDHUI()), selectedItemIds)
+      : [];
+    if (lignesFacture.length === 0) return;
     const verse = Number(montantVerse) || totalFacture;
     const created = registerPaiement({
       etudiantId: selectedStudent.id,
@@ -198,7 +196,7 @@ export default function AddPaiementPage() {
       reference,
       date: dateOperation,
       statut: statutPaiement,
-      lignes,
+      lignes: lignesFacture,
       classeId: classeId || undefined,
       dateLimite: dateLimite || undefined,
     });
@@ -209,7 +207,7 @@ export default function AddPaiementPage() {
         quittanceDateEmission: created.date,
         quittanceDateLimite: created.dateLimite,
         montantQuittanceTotal: totalFacture,
-        quittanceLignes: lignes,
+        quittanceLignes: lignesFacture,
         dejaPayeAvant: 0,
         etudiantId: selectedStudent.id,
         payeur: `${selectedStudent.matricule} - ${selectedStudent.prenom} ${selectedStudent.nom}`,
@@ -322,11 +320,12 @@ export default function AddPaiementPage() {
                 <div className="space-y-2">
                   {pendingQuittances.map((q) => (
                     <div key={q.id} className="flex items-center justify-between gap-3 bg-card border border-border rounded-lg px-3 py-2">
-                      <div>
-                        <p className="text-sm font-medium">{q.numeroRecu}</p>
+                      <div className="min-w-0" data-testid={`quittance-attente-${q.id}`}>
+                        <p className="text-sm font-medium">{objetQuittance(q)}</p>
                         <p className="text-xs text-muted-foreground">
-                          Reste {formatCFA(montantQuittance(q) - q.montant)}
-                          {q.dateLimite && ` — limite ${formatShortDate(q.dateLimite)}`}
+                          {q.numeroRecu} — reste {formatCFA(montantQuittance(q) - q.montant)}
+                          {q.dateLimite && !objetQuittance(q).includes(formatShortDate(q.dateLimite)) && ` — à régler avant le ${formatShortDate(q.dateLimite)}`}
+                          {q.dateLimite && q.dateLimite < AUJOURDHUI() && <span className="text-red-600 dark:text-red-400 font-medium"> (en retard)</span>}
                         </p>
                       </div>
                       <button
@@ -382,6 +381,12 @@ export default function AddPaiementPage() {
                   <span>{formatCFA(l.montant)}</span>
                 </div>
               ))}
+              {selectedQuittance.dateLimite && (
+                <div className="flex justify-between text-sm">
+                  <span className="text-muted-foreground">Date limite</span>
+                  <span>{formatShortDate(selectedQuittance.dateLimite)}</span>
+                </div>
+              )}
               <div className="flex justify-between text-sm border-t border-border pt-2 font-semibold">
                 <span>Déjà payé</span>
                 <span>{formatCFA(selectedQuittance.montant)}</span>
@@ -493,44 +498,83 @@ export default function AddPaiementPage() {
                   <option key={m.id} value={m.id}>{m.intitule}</option>
                 ))}
               </select>
-              {modeleFraisId && !grille && (
+              {modeleFraisId && !frais && (
                 <p className="text-xs text-amber-600 mt-1.5">Aucune grille tarifaire configurée pour ce modèle sur cette filière/niveau/année.</p>
               )}
             </div>
 
-            {grille && (
+            {frais && (
               <div>
-                <label className="block text-xs font-medium text-muted-foreground mb-2">Rubriques de la facture *</label>
+                <p className="block text-xs font-medium text-muted-foreground mb-2">Rubriques de la facture *</p>
+                {decoupages.length > 0 && (
+                  <p className="text-xs text-amber-700 dark:text-amber-300 mb-2" data-testid="autre-decoupage">
+                    {decoupages.map((d) => `« ${d.intitule} » est déjà facturée cette année en ${d.nbEcheances} échéance${d.nbEcheances > 1 ? "s" : ""}`).join(" ; ")}
+                    {" "}: vérifiez le modèle de frais et les quittances en attente avant de facturer.
+                  </p>
+                )}
                 <div className="space-y-2">
-                  {payableItems.map((it) => {
-                    const checked = selectedItemIds.includes(it.id);
-                    return (
-                      <label
-                        key={it.id}
-                        className={cn(
-                          "flex items-center justify-between gap-3 p-3 rounded-xl border cursor-pointer transition-colors",
-                          checked ? "border-primary bg-primary/5" : "border-border hover:bg-muted/40",
+                  {suivi.map((s) => {
+                    const etat = etatLisible(s);
+                    const facturable = s.etat === "non_facturee";
+                    const checked = facturable && selectedItemIds.includes(s.id);
+                    const reportee = s.reste > 0 && s.echeance && s.dateLimite && s.quittance && s.dateLimite !== s.echeance.date;
+                    const detail = (
+                      <span className="flex-1 min-w-[9rem]">
+                        <span className="block text-sm font-medium text-foreground">{s.libelle}</span>
+                        {(s.echeance || s.quittance) && (
+                          <span className="block text-xs text-muted-foreground">
+                            {[
+                              s.echeance && dateEcheanceLisible(s.echeance),
+                              reportee && `date limite ${formatShortDate(s.dateLimite)}`,
+                              s.quittance?.numeroRecu,
+                            ].filter(Boolean).join(" · ")}
+                          </span>
                         )}
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => {
-                              const next = checked ? selectedItemIds.filter((v) => v !== it.id) : [...selectedItemIds, it.id];
-                              setSelectedItemIds(next);
-                              const total = payableItems.filter((x) => next.includes(x.id)).reduce((s, x) => s + x.montant, 0);
-                              setMontantVerse(String(total));
-                            }}
-                            className="w-4 h-4 rounded border-border text-primary"
-                          />
-                          <span className="text-sm font-medium text-foreground">{it.label}</span>
-                        </div>
-                        <span className="text-sm font-semibold text-foreground">{formatCFA(it.montant)}</span>
-                      </label>
+                        {s.doublons.length > 0 && (
+                          <span className="block text-xs text-amber-700 dark:text-amber-300">Facturée plusieurs fois : {s.doublons.map((q) => q.numeroRecu).join(", ")} encore en attente.</span>
+                        )}
+                      </span>
+                    );
+                    const droite = (
+                      <span className="flex flex-col items-end gap-1 ml-auto">
+                        <span className="text-sm font-semibold text-foreground">{formatCFA(s.montant)}</span>
+                        <span className={cn("px-2 py-0.5 rounded-full text-[11px] font-medium", etat.classe)} data-testid={`etat-frais-${s.id}`}>{etat.texte}</span>
+                      </span>
+                    );
+                    const cadre = "flex flex-wrap items-center gap-x-3 gap-y-2 p-3 rounded-xl border transition-colors";
+                    if (facturable) {
+                      return (
+                        <label key={s.id} className={cn(cadre, "cursor-pointer", checked ? "border-primary bg-primary/5" : "border-border hover:bg-muted/40")} data-testid={`frais-${s.id}`}>
+                          <input type="checkbox" checked={checked} onChange={() => basculerFrais(s.id)} className="w-4 h-4 rounded border-border text-primary" />
+                          {detail}
+                          {droite}
+                        </label>
+                      );
+                    }
+                    return (
+                      <div key={s.id} className={cn(cadre, "border-border bg-muted/20")} data-testid={`frais-${s.id}`}>
+                        {s.etat === "reglee" ? <Check size={16} className="text-emerald-600 shrink-0" aria-hidden /> : <ReceiptText size={16} className="text-amber-600 shrink-0" aria-hidden />}
+                        {detail}
+                        <span className="flex items-center gap-3 ml-auto">
+                          {droite}
+                          {s.quittance && s.reste > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => pickQuittance(s.quittance!)}
+                              className="px-3 py-1.5 text-xs font-medium bg-primary text-white rounded-lg hover:bg-primary/90 transition-colors shrink-0"
+                              data-testid={`btn-regler-frais-${s.id}`}
+                            >
+                              Régler
+                            </button>
+                          )}
+                        </span>
+                      </div>
                     );
                   })}
                 </div>
+                {suivi.length > 0 && suivi.every((s) => s.etat !== "non_facturee") && (
+                  <p className="text-xs text-muted-foreground mt-2">Tout est déjà facturé pour {selectedStudent.annee} : « Régler » ouvre la quittance concernée.</p>
+                )}
                 <div className="flex justify-between mt-3 pt-3 border-t border-border text-sm font-bold">
                   <span>Total facture</span>
                   <span className="text-primary">{formatCFA(totalFacture)}</span>
@@ -538,7 +582,7 @@ export default function AddPaiementPage() {
               </div>
             )}
 
-            <div className="grid grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label htmlFor="add-paiement-champ-5" className="block text-xs font-medium text-muted-foreground mb-1.5">Montant versé (FCFA) *</label>
                 <input id="add-paiement-champ-5"
@@ -559,7 +603,7 @@ export default function AddPaiementPage() {
               </div>
               <div>
                 <label htmlFor="add-paiement-champ-7" className="block text-xs font-medium text-muted-foreground mb-1.5">Date limite</label>
-                <input id="add-paiement-champ-7" type="date" value={dateLimite} onChange={(e) => setDateLimite(e.target.value)} className="w-full px-3 py-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-primary/30" />
+                <input id="add-paiement-champ-7" type="date" value={dateLimite} onChange={(e) => { setDateLimite(e.target.value); setDateLimiteChoisie(true); }} data-testid="addpaiement-date-limite" className="w-full px-3 py-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-primary/30" />
               </div>
             </div>
 
@@ -680,7 +724,7 @@ export default function AddPaiementPage() {
                       label: "Reste après ce règlement",
                       value: formatCFA(Math.max(0, restantQuittance - (parseInt(montantVerse || "0", 10)))),
                     },
-                    { label: "Date", value: dateOperation },
+                    { label: "Date", value: formatShortDate(dateOperation) },
                     { label: "Moyen", value: selectedMoyen },
                     ...(reference ? [{ label: "Référence", value: reference, mono: true }] : []),
                   ].map((row) => (
@@ -739,7 +783,8 @@ export default function AddPaiementPage() {
                   </div>
                   {[
                     { label: "Montant versé", value: formatCFA(parseInt(montantVerse || "0", 10)), primary: true },
-                    { label: "Date", value: dateOperation },
+                    { label: "Date", value: formatShortDate(dateOperation) },
+                    ...(dateLimite ? [{ label: "Date limite", value: formatShortDate(dateLimite) }] : []),
                     { label: "Statut", value: STATUTS_PAIEMENT.find((s) => s.value === statutPaiement)?.label },
                     { label: "Moyen", value: selectedMoyen },
                     ...(classeId

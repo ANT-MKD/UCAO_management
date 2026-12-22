@@ -51,6 +51,8 @@ export interface EcheanceCalculee {
   index: number;
   date: string;
   montant: number;
+  /** La grille ne donne pas de date : `date` vaut aujourd'hui, à ne pas présenter comme l'échéance. */
+  dateADefinir?: true;
 }
 
 function addMonthsIso(dateStr: string, months: number): string {
@@ -159,12 +161,14 @@ export function nbEcheancesEffectif(ligne: LigneGrilleFrais): number {
 
 export function calculerEcheances(ligne: LigneGrilleFrais, anneeScolaire: string): EcheanceCalculee[] {
   if (ligne.echeancesPersonnalisees && ligne.echeancesPersonnalisees.length > 0) {
-    return ligne.echeancesPersonnalisees.map((e, i) => ({ index: i + 1, date: e.date, montant: e.montant }));
+    return ligne.echeancesPersonnalisees.map((e, i) => ({ index: i + 1, date: e.date, montant: e.montant, ...(e.date ? {} : { dateADefinir: true as const }) }));
   }
   const n = Math.max(1, ligne.nbEcheances ?? 1);
   const dateFinale = ligne.dateLimite ? resoudreDateGrille(anneeScolaire, ligne.dateLimite) : undefined;
   if (n <= 1 || !dateFinale) {
-    return [{ index: 1, date: dateFinale ?? new Date().toISOString().slice(0, 10), montant: ligne.montant }];
+    return [dateFinale
+      ? { index: 1, date: dateFinale, montant: ligne.montant }
+      : { index: 1, date: new Date().toISOString().slice(0, 10), montant: ligne.montant, dateADefinir: true }];
   }
   const montants = splitMontantEgal(ligne.montant, n);
   const dateInitiale = ligne.dateDebut ? resoudreDateGrille(anneeScolaire, ligne.dateDebut) : undefined;
