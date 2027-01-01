@@ -251,6 +251,17 @@ export function autresDecoupages(etudiantId: string, annee: string, frais: Frais
   return [...vus.values()];
 }
 
+/** Parmi ces lignes de la grille, celles déjà facturées à l'étudiant pour l'année (réglées ou non),
+ * quels que soient le modèle de frais et le nombre d'échéances : une seule échéance facturée suffit.
+ * Une quittance annulée ne compte pas. */
+export function lignesDejaFacturees(etudiantId: string, annee: string, lignes: readonly LigneGrilleFrais[]): LigneGrilleFrais[] {
+  const libelles = quittancesDeLAnnee(etudiantId, annee).flatMap((q) => lignesQuittance(q).map((l) => l.label.trim()));
+  return lignes.filter((ligne) => {
+    const intitule = ligne.intitule.trim();
+    return libelles.some((l) => l === intitule || l.startsWith(`${intitule} — Échéance `));
+  });
+}
+
 /** Lignes d'une nouvelle facture pour les frais choisis. Refusé si l'un d'eux est déjà facturé
  * (un autre poste a pu le faire entre-temps) : il se règle sur sa quittance. */
 export function lignesNouvelleFacture(suivi: readonly SuiviFrais[], choisis: readonly string[]): PaiementLigne[] {
