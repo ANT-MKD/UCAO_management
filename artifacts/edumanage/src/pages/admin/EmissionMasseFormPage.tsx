@@ -5,10 +5,12 @@ import { toast } from "sonner";
 import { PageHeader } from "@/components/admin/PageHeader";
 import { FILIERES, NIVEAUX } from "@/data/mockData";
 import { useClasses } from "@/hooks/useStructureStore";
-import { useStudentStore, useAnneesAcademiques } from "@/hooks/useStudentStore";
+import { useStudentStore, useAnneesAcademiques, usePaiements } from "@/hooks/useStudentStore";
+import { useEncaissements } from "@/hooks/useEncaissementStore";
 import { useModelesFrais } from "@/hooks/useFinanceSettingsStore";
 import { useGrillesFrais } from "@/hooks/useGrilleFraisStore";
 import { getGrilleFrais, getModelesFraisDisponibles } from "@/data/grilleFraisStore";
+import { lignesDejaFacturees } from "@/data/fraisInscription";
 import {
   addEmissionMasse,
   findActiveEmissionForClasse,
@@ -34,6 +36,9 @@ export default function EmissionMasseFormPage() {
   const anneesAcademiques = useAnneesAcademiques();
   const modelesFrais = useModelesFrais();
   useGrillesFrais(); // s'abonne pour recalculer si la grille tarifaire change
+  // Idem pour les étudiants déjà facturés, si une facture est émise ou annulée entre-temps.
+  usePaiements();
+  useEncaissements();
   const anneeOptions = useMemo(() => [...anneesAcademiques].sort((a, b) => b.libelle.localeCompare(a.libelle)), [anneesAcademiques]);
   const defaultAnnee = anneesAcademiques.find((a) => a.actuelle)?.libelle ?? anneeOptions[0]?.libelle ?? "";
 
@@ -43,7 +48,8 @@ export default function EmissionMasseFormPage() {
   const [classeId, setClasseId] = useState("");
   const [modeleFraisId, setModeleFraisId] = useState("");
   const [ligneIds, setLigneIds] = useState<string[]>([]);
-  const [excludedIds, setExcludedIds] = useState<string[]>([]);
+  /** Cases cochées ou décochées à la main ; sans choix, un étudiant déjà facturé est décoché. */
+  const [choix, setChoix] = useState<Record<string, boolean>>({});
   const [dateFacturation, setDateFacturation] = useState(todayPlus(0));
   const [commentaire, setCommentaire] = useState("");
 
@@ -68,12 +74,18 @@ export default function EmissionMasseFormPage() {
   const classeStudents = selectedClasse
     ? etudiants.filter((e) => e.classeId === selectedClasse.id && e.statut !== "suspendu")
     : [];
-  const includedStudents = classeStudents.filter((e) => !excludedIds.includes(e.id));
+  const lignesChoisies = (grille?.lignes ?? []).filter((l) => ligneIds.includes(l.id));
+  const dejaFacturees = new Map(classeStudents.map((e) => [e.id, lignesDejaFacturees(e.id, annee, lignesChoisies)]));
+  const estDejaFacture = (id: string) => (dejaFacturees.get(id)?.length ?? 0) > 0;
+  const estRetenu = (id: string) => choix[id] ?? !estDejaFacture(id);
+  const includedStudents = classeStudents.filter((e) => estRetenu(e.id));
+  const nbDecochesFactures = classeStudents.filter((e) => estDejaFacture(e.id) && !estRetenu(e.id)).length;
+  const facturesEnPartie = classeStudents.some((e) => estDejaFacture(e.id) && dejaFacturees.get(e.id)!.length < lignesChoisies.length);
 
   const activeExisting = classeId ? findActiveEmissionForClasse(classeId, annee) : undefined;
 
   useEffect(() => {
-    setExcludedIds([]);
+    setChoix({});
   }, [classeId]);
 
   // Par défaut, toutes les lignes de la grille sont sélectionnées ; l'admin peut en décocher.
@@ -105,8 +117,9 @@ export default function EmissionMasseFormPage() {
     setLigneIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
-  const toggleExclude = (id: string) => {
-    setExcludedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  const toggleEtudiant = (id: string) => {
+    const retenu = estRetenu(id);
+    setChoix((prev) => ({ ...prev, [id]: !retenu }));
   };
 
   const handleSubmit = () => {
@@ -127,7 +140,14 @@ export default function EmissionMasseFormPage() {
       return;
     }
     if (includedStudents.length === 0) {
-      toast.error("Aucun étudiant retenu pour cette génération");
+      toast.error(nbDecochesFactures > 0 && nbDecochesFactures === classeStudents.length
+        ? "Tous les étudiants de la classe sont déjà facturés pour les lignes choisies"
+        : "Aucun étudiant retenu pour cette génération");
+      return;
+    }
+    const facturesDeuxFois = includedStudents.filter((e) => estDejaFacture(e.id));
+    if (facturesDeuxFois.length > 0
+      && !confirm(`Déjà facturé(s) pour ${annee} : ${facturesDeuxFois.map((e) => `${e.prenom} ${e.nom}`).join(", ")}. Facturer une deuxième fois ?`)) {
       return;
     }
 
@@ -244,8 +264,8 @@ export default function EmissionMasseFormPage() {
             <AlertTriangle size={15} className="mt-0.5 shrink-0" />
             <span>
               Une émission active existe déjà pour cette classe sur {annee} : <strong>{activeExisting.reference}</strong> (
-              {activeExisting.quittanceIds.length} quittance(s), émise le {activeExisting.emisLe}). Vérifiez avant de continuer pour
-              éviter une double facturation.
+              {activeExisting.quittanceIds.length} quittance(s), émise le {activeExisting.emisLe}). Les étudiants déjà
+              facturés pour les lignes choisies sont décochés ci-dessous.
             </span>
           </div>
         )}
@@ -306,19 +326,31 @@ export default function EmissionMasseFormPage() {
               <label className="block text-xs font-medium text-muted-foreground mb-2">
                 Étudiants de la classe ({includedStudents.length}/{classeStudents.length} retenu(s))
               </label>
+              {nbDecochesFactures > 0 && (
+                <p className="text-xs text-amber-700 dark:text-amber-300 mb-2" data-testid="emm-deja-factures">
+                  {nbDecochesFactures > 1 ? `${nbDecochesFactures} étudiants décochés : déjà facturés` : "1 étudiant décoché : déjà facturé"} pour {annee}.
+                  {facturesEnPartie && " Pour facturer à certains les lignes qui leur manquent, décochez plus haut celles qu'ils ont déjà."}
+                </p>
+              )}
               <div className="border border-border rounded-xl max-h-56 overflow-y-auto divide-y divide-border">
                 {classeStudents.length === 0 ? (
                   <p className="text-sm text-muted-foreground p-4 text-center">Aucun étudiant actif dans cette classe.</p>
                 ) : (
                   classeStudents.map((e) => {
-                    const excluded = excludedIds.includes(e.id);
+                    const excluded = !estRetenu(e.id);
+                    const deja = dejaFacturees.get(e.id) ?? [];
                     return (
                       <label key={e.id} className="flex items-center justify-between gap-3 px-3 py-2 text-sm cursor-pointer hover:bg-muted/30">
                         <span className="flex items-center gap-2">
-                          <input type="checkbox" checked={!excluded} onChange={() => toggleExclude(e.id)} className="rounded" />
+                          <input type="checkbox" checked={!excluded} onChange={() => toggleEtudiant(e.id)} className="rounded" data-testid={`emm-etudiant-${e.id}`} />
                           <span className={cn(excluded && "text-muted-foreground line-through")}>
                             {e.prenom} {e.nom}
                           </span>
+                          {deja.length > 0 && (
+                            <span className="text-[11px] text-amber-700 dark:text-amber-300" data-testid={`emm-deja-${e.id}`}>
+                              Déjà facturé{deja.length < lignesChoisies.length && ` : ${deja.map((l) => l.intitule).join(", ")}`}
+                            </span>
+                          )}
                         </span>
                         <span className="text-xs text-muted-foreground font-mono">{e.matricule}</span>
                       </label>

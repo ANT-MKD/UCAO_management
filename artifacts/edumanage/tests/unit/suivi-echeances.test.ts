@@ -91,6 +91,29 @@ describe("suivi des échéances de l'année", () => {
     expect(suivi()[3].quittance?.lignes?.[0].label).toBe("Scolarité — Échéance 3/3 (10/05/2026)");
   });
 
+  it("lignes déjà facturées : facturée ou réglée, une seule échéance suffit ; annulée ou d'une autre année, non", async () => {
+    const { e, F, awa, cle } = await preparer();
+    const { getGrilleFrais } = await import("@/data/grilleFraisStore");
+    const lignes = getGrilleFrais(cle.filiereId, cle.niveau, ANNEE_TEST, "mf-seed-2")!.lignes;
+    const deja = () => F.lignesDejaFacturees(awa.id, ANNEE_TEST, lignes).map((l) => l.id);
+    const facturer = (label: string, date: string) => e.S.emettreQuittanceBrute({ etudiantId: awa.id, date, lignes: [{ label, montant: 1000 }], reference: "" });
+    expect(deja()).toEqual([]);
+
+    // L'an passé, et une autre prestation de cette année.
+    facturer("Scolarité — Échéance 1/3 (10/11/2024)", "2024-11-10");
+    facturer("Inscription", "2024-11-10");
+    facturer("Inscription au concours", "2025-12-01");
+    expect(deja()).toEqual([]);
+
+    const inscription = facturer("Inscription", "2025-12-01");
+    expect(deja()).toEqual(["l-inscription"]);
+    // Une seule échéance, d'un découpage en 8 (autre modèle de frais).
+    facturer("Scolarité — Échéance 2/8 (10/12/2025)", "2025-12-10");
+    expect(deja()).toEqual(["l-inscription", "l-scolarite"]);
+    e.S.cancelQuittanceEmise(inscription.id);
+    expect(deja()).toEqual(["l-scolarite"]);
+  });
+
   it("une dette de l'an passé payée cette année ne compte pas pour l'échéance de même rang de cette année", async () => {
     const { e, E, awa, etats } = await preparer();
     const encaisser = (q: { id: string; date: string }, annee: string, date: string) => E.enregistrerEncaissement({
