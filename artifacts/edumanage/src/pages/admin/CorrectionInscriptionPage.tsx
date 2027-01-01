@@ -94,7 +94,6 @@ export default function CorrectionInscriptionPage() {
           classeId,
           niveau: niveau.alias,
           statut: selectedStudent.statut,
-          soldeDu: selectedStudent.soldeDu,
           // Niveau à options : la spécialité est l'intitulé de l'option de la classe.
           specialite: optionChoisie ? optionChoisie.intitule : specialite.trim() || undefined,
           modeleFraisId: modele?.id,

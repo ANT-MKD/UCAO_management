@@ -20,6 +20,7 @@ export const STATUTS_ETUDIANT: Record<string, { label: string; ton: "ok" | "atte
   en_attente: { label: "En attente", ton: "attente" },
   suspendu: { label: "Suspendu", ton: "alerte" },
   abandon: { label: "Abandon", ton: "neutre" },
+  diplome: { label: "Diplômé", ton: "ok" },
 };
 
 export const TON_BADGE: Record<"ok" | "attente" | "alerte" | "neutre", string> = {

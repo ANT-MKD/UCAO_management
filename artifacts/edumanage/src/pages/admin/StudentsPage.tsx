@@ -29,6 +29,7 @@ const STATUT_OPTIONS = [
   { value: "inscrit", label: "Inscrit" },
   { value: "suspendu", label: "Suspendu" },
   { value: "abandon", label: "Abandon" },
+  { value: "diplome", label: "Diplômé" },
 ];
 
 function isYearMonth(iso: string, year: number, month: number): boolean {

@@ -5,17 +5,34 @@ import { toast } from "sonner";
 import { PageHeader } from "@/components/admin/PageHeader";
 import { UserAvatar } from "@/components/admin/UserAvatar";
 import { FILIERES, NIVEAUX, ANNEES_ACADEMIQUES } from "@/data/mockData";
-import { useStudentStore, useAllInscriptions } from "@/hooks/useStudentStore";
+import { useStudentStore, useAllInscriptions, useAnneeActuelle } from "@/hooks/useStudentStore";
 import { useClasses } from "@/hooks/useStructureStore";
-import { registerReinscription } from "@/data/studentStore";
+import { inscriptionConfirmee, registerReinscription, type EtudiantRecord, type InscriptionRecord } from "@/data/studentStore";
+import { checkReinscriptionEligibility, getDerniereDecisionAnnuelle, type ReinscriptionEligibility } from "@/data/reinscriptionEligibility";
+import { DECISION_ANNUELLE_LABELS } from "@/data/deliberationAnnuelleStore";
+import { useDeliberationsAnnuelles } from "@/hooks/useDeliberationAnnuelleStore";
+import { useDerogationsPaiement } from "@/hooks/useDerogationPaiementStore";
 import { useAuth } from "@/contexts/AuthContext";
-import { formatDate, cn } from "@/lib/utils";
+import { formatDate, formatCFA, cn } from "@/lib/utils";
 import { optionsDuNiveau } from "@/data/optionNiveauStore";
+import { getFilieres } from "@/data/filiereStore";
 import { useOptionsNiveau } from "@/hooks/useOptionNiveauStore";
 
 const inputClass = "w-full px-3 py-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-primary/30";
 
 const STATUTS_EN_ATTENTE = new Set(["preinscrit", "en_attente"]);
+
+/** Étudiant à confirmer dans la cohorte choisie : un nouvel étudiant préinscrit, ou un étudiant de
+ * l'année passée préinscrit par « Ouvrir l'année suivante ». */
+interface Candidat {
+  etudiant: EtudiantRecord;
+  inscription?: InscriptionRecord;
+  /** Vient d'une autre année (sa fiche y est encore). */
+  passage: boolean;
+  /** Classe où il est déjà préinscrit, dans l'année visée. */
+  classeId?: string;
+  eligibilite: ReinscriptionEligibility;
+}
 
 export default function InscriptionDefinitivePage() {
   const [, setLocation] = useLocation();
@@ -31,6 +48,9 @@ export default function InscriptionDefinitivePage() {
   // Niveau à options (L3 Sciences de Gestion) : l'option désigne la classe et la spécialité.
   const [optionId, setOptionId] = useState("");
   useOptionsNiveau();
+  useDeliberationsAnnuelles();
+  useDerogationsPaiement();
+  const anneeActuelle = useAnneeActuelle();
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
@@ -40,31 +60,32 @@ export default function InscriptionDefinitivePage() {
   const optionsNiveau = optionsDuNiveau(niveauId);
   const optionChoisie = optionsNiveau.find((o) => o.id === optionId);
 
-  // Pas de useMemo ici : studentStore.ts mute son tableau `inscriptions` en place (push) sans
-  // en recréer la référence, donc une dépendance [inscriptions] resterait périmée après un ajout.
-  const dernieresInscriptions = (() => {
-    const map = new Map<string, (typeof inscriptions)[number]>();
-    for (const ins of inscriptions) {
-      const prev = map.get(ins.etudiantId);
-      if (!prev || ins.annee > prev.annee || (ins.annee === prev.annee && ins.dateInscription > prev.dateInscription)) {
-        map.set(ins.etudiantId, ins);
-      }
-    }
-    return map;
-  })();
-
   const cohorteChoisie = !!filiereId && !!niveauId && !!annee;
 
-  const candidats = cohorteChoisie
-    ? etudiants.filter((e) =>
-        e.filiereId === filiereId &&
-        e.niveau === niveau?.alias &&
-        e.annee === annee &&
-        STATUTS_EN_ATTENTE.has(e.statut) &&
-        // Une option choisie : ses préinscrits, et ceux qui n'ont pas encore de classe d'option.
-        (!optionChoisie || !classes.find((c) => c.id === e.classeId)?.optionId || classes.find((c) => c.id === e.classeId)?.optionId === optionChoisie.id),
-      )
-    : [];
+  // Pas de useMemo ici : studentStore.ts mute son tableau `inscriptions` en place (push) sans
+  // en recréer la référence, donc une dépendance [inscriptions] resterait périmée après un ajout.
+  const candidats: Candidat[] = (() => {
+    if (!cohorteChoisie || !niveau) return [];
+    const aConfirmer = new Map(inscriptions.filter((i) => i.annee === annee && STATUTS_EN_ATTENTE.has(i.statut)).map((i) => [i.etudiantId, i]));
+    return etudiants.flatMap((etudiant): Candidat[] => {
+      if (inscriptionConfirmee(etudiant.id, annee)) return [];
+      const inscription = aConfirmer.get(etudiant.id);
+      const parInscription = inscription?.filiereId === filiereId && inscription.niveau === niveau.alias;
+      const parFiche = etudiant.annee === annee && etudiant.filiereId === filiereId && etudiant.niveau === niveau.alias && STATUTS_EN_ATTENTE.has(etudiant.statut);
+      if (!parInscription && !parFiche) return [];
+      const classe = classes.find((c) => c.id === (parInscription ? inscription?.classeId : etudiant.classeId));
+      // Une option choisie : ses préinscrits, et ceux qui n'ont pas encore de classe d'option.
+      if (optionChoisie && classe?.optionId && classe.optionId !== optionChoisie.id) return [];
+      return [{
+        etudiant,
+        inscription,
+        passage: etudiant.annee !== annee,
+        classeId: classe && classe.annee === annee && !classe.cloturee ? classe.id : undefined,
+        eligibilite: checkReinscriptionEligibility(etudiant.id, niveau),
+      }];
+    }).sort((x, y) => x.etudiant.nom.localeCompare(y.etudiant.nom) || x.etudiant.prenom.localeCompare(y.etudiant.prenom));
+  })();
+  const confirmables = candidats.filter((c) => c.eligibilite.decision !== "blocked");
 
   const toggle = (id: string) => {
     setSelectedIds((prev) => {
@@ -75,7 +96,7 @@ export default function InscriptionDefinitivePage() {
   };
 
   const toggleAll = () => {
-    setSelectedIds((prev) => (prev.size === candidats.length ? new Set() : new Set(candidats.map((c) => c.id))));
+    setSelectedIds((prev) => (prev.size === confirmables.length ? new Set() : new Set(confirmables.map((c) => c.etudiant.id))));
   };
 
   const specialiteRetenue = optionChoisie ? optionChoisie.intitule : specialite.trim();
@@ -91,38 +112,44 @@ export default function InscriptionDefinitivePage() {
 
   const handleSave = () => {
     if (!peutSoumettre || !niveau) return;
-    const classeId = resolveClasseId();
-    if (!classeId) {
+    const retenus = confirmables.filter((c) => selectedIds.has(c.etudiant.id));
+    const classeParDefaut = resolveClasseId();
+    // Un préinscrit garde sa classe si elle convient à l'option choisie.
+    const classeDe = (c: Candidat) => {
+      const sienne = classes.find((x) => x.id === c.classeId);
+      return sienne && (sienne.optionId ?? "") === (optionChoisie?.id ?? "") ? sienne.id : classeParDefaut;
+    };
+    if (retenus.some((c) => !classeDe(c))) {
       toast.error(`Aucune classe pédagogique disponible pour ${niveau.alias}${optionChoisie ? ` option ${optionChoisie.code}` : ""} en ${annee} dans cette filière.`);
       return;
     }
-    const classeResolue = classes.find((c) => c.id === classeId);
     setSaving(true);
-    try {
-      let count = 0;
-      for (const id of selectedIds) {
-        const etudiant = etudiants.find((e) => e.id === id);
-        if (!etudiant) continue;
+    const noms = new Set<string>();
+    const refus: string[] = [];
+    let count = 0;
+    for (const c of retenus) {
+      const classeId = classeDe(c) as string;
+      try {
         registerReinscription({
-          etudiantId: id,
+          etudiantId: c.etudiant.id,
           annee,
           filiereId,
           classeId,
           niveau: niveau.alias,
           statut: "actif",
-          soldeDu: etudiant.soldeDu,
           specialite: specialiteRetenue,
           effectuePar: currentUser?.name ?? "Administration",
         });
+        noms.add(classes.find((x) => x.id === classeId)?.nom ?? "");
         count += 1;
+      } catch (err) {
+        refus.push(err instanceof Error ? err.message : `${c.etudiant.prenom} ${c.etudiant.nom} : inscription impossible`);
       }
-      toast.success(`${count} étudiant(s) définitivement inscrit(s) dans ${classeResolue?.nom} (${annee})`);
-      setSelectedIds(new Set());
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Inscription impossible");
-    } finally {
-      setSaving(false);
     }
+    if (count > 0) toast.success(`${count} étudiant(s) définitivement inscrit(s) dans ${[...noms].join(", ")} (${annee})`);
+    for (const r of refus) toast.error(r);
+    setSelectedIds(new Set());
+    setSaving(false);
   };
 
   return (
@@ -130,7 +157,7 @@ export default function InscriptionDefinitivePage() {
       <PageHeader
         breadcrumb={[{ label: "Admin" }, { label: "Scolarité" }, { label: "Inscription" }, { label: "Inscription définitive" }]}
         title="Inscription définitive"
-        subtitle="Confirmer en statut Actif les étudiants préinscrits ou en attente d'une filière"
+        subtitle="Confirmer, classe par classe, les nouveaux étudiants et ceux préinscrits par le passage d'année"
         actions={
           <button onClick={() => setLocation("/admin/students")} className="flex items-center gap-2 px-4 py-2 border border-border rounded-xl text-sm hover:bg-muted transition-colors">
             <ArrowLeft size={15} /> Retour
@@ -141,7 +168,10 @@ export default function InscriptionDefinitivePage() {
       <div className="bg-card border border-border rounded-xl p-6 mb-5 space-y-4" style={{ boxShadow: "var(--shadow-sm)" }}>
         <div>
           <label htmlFor="inscription-definitive-champ-1" className="block text-xs font-medium text-muted-foreground mb-1.5">Filière *</label>
-          <select id="inscription-definitive-champ-1" value={filiereId} onChange={(e) => { setFiliereId(e.target.value); setNiveauId(""); setOptionId(""); setSelectedIds(new Set()); }} className={inputClass} data-testid="inscription-definitive-filiere">
+          <select id="inscription-definitive-champ-1" value={filiereId} onChange={(e) => {
+            setFiliereId(e.target.value); setNiveauId(""); setOptionId(""); setSelectedIds(new Set());
+            setSpecialite(getFilieres().find((f) => f.id === e.target.value)?.specialite ?? "");
+          }} className={inputClass} data-testid="inscription-definitive-filiere">
             <option value="">Sélectionner</option>
             {FILIERES.filter((f) => f.statut === "actif").map((f) => <option key={f.id} value={f.id}>{f.code} — {f.nom}</option>)}
           </select>
@@ -177,6 +207,12 @@ export default function InscriptionDefinitivePage() {
             <input id="inscription-definitive-champ-4" value={specialite} onChange={(e) => setSpecialite(e.target.value)} placeholder="Obligatoire pour la confirmation définitive" className={inputClass} data-testid="inscription-definitive-specialite" />
           </div>
         )}
+        {annee && anneeActuelle && annee > anneeActuelle && (
+          <p className="text-xs text-amber-700 dark:text-amber-300 flex items-start gap-1.5" data-testid="inscription-definitive-annee-a-venir">
+            <Info size={14} className="mt-0.5 flex-shrink-0" />
+            {annee} n&apos;est pas encore l&apos;année courante ({anneeActuelle}). Une fois confirmés, ces étudiants quittent leur classe de {anneeActuelle} : confirmez-les quand l&apos;année est terminée (notes, rattrapage, relevés).
+          </p>
+        )}
       </div>
 
       <div className="bg-card border border-border rounded-xl overflow-hidden" style={{ boxShadow: "var(--shadow-sm)" }}>
@@ -205,29 +241,33 @@ export default function InscriptionDefinitivePage() {
         ) : candidats.length === 0 ? (
           <div className="py-12 text-center text-sm text-muted-foreground">Aucun étudiant préinscrit ou en attente dans cette cohorte.</div>
         ) : (
+          <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="bg-muted/50 border-b border-border">
                 <th className="w-10 px-4 py-3">
-                  <input type="checkbox" checked={selectedIds.size === candidats.length && candidats.length > 0} onChange={toggleAll} className="rounded" data-testid="inscription-definitive-tout-selectionner" />
+                  <input type="checkbox" aria-label="Tout sélectionner" checked={confirmables.length > 0 && selectedIds.size === confirmables.length} disabled={confirmables.length === 0} onChange={toggleAll} className="rounded" data-testid="inscription-definitive-tout-selectionner" />
                 </th>
                 <th className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase">Étudiant</th>
-                <th className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase">Dernière inscription</th>
-                <th className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase">Date inscription</th>
+                <th className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase">Vient de</th>
+                <th className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase">Jury de l&apos;année</th>
+                <th className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase">Reste dû</th>
+                <th className="text-left px-4 py-3 text-xs font-semibold text-muted-foreground uppercase">Inscription</th>
               </tr>
             </thead>
             <tbody>
-              {candidats.map((stu) => {
-                const derniere = dernieresInscriptions.get(stu.id);
+              {candidats.map(({ etudiant: stu, inscription, passage, eligibilite }) => {
+                const bloque = eligibilite.decision === "blocked";
+                const jury = passage ? getDerniereDecisionAnnuelle(stu.id) : undefined;
                 return (
                   <tr
                     key={stu.id}
-                    onClick={() => toggle(stu.id)}
-                    className="border-b border-border last:border-0 cursor-pointer hover:bg-muted/40 transition-colors"
+                    onClick={() => { if (!bloque) toggle(stu.id); }}
+                    className={cn("border-b border-border last:border-0 transition-colors", bloque ? "opacity-70" : "cursor-pointer hover:bg-muted/40")}
                     data-testid={`inscription-definitive-ligne-${stu.id}`}
                   >
                     <td className="px-4 py-3">
-                      <input type="checkbox" checked={selectedIds.has(stu.id)} onChange={() => toggle(stu.id)} onClick={(e) => e.stopPropagation()} className="rounded" data-testid={`inscription-definitive-check-${stu.id}`} />
+                      <input type="checkbox" aria-label={`Sélectionner ${stu.prenom} ${stu.nom}`} checked={selectedIds.has(stu.id)} disabled={bloque} onChange={() => toggle(stu.id)} onClick={(e) => e.stopPropagation()} className="rounded" data-testid={`inscription-definitive-check-${stu.id}`} />
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2.5">
@@ -239,18 +279,36 @@ export default function InscriptionDefinitivePage() {
                       </div>
                     </td>
                     <td className="px-4 py-3 text-muted-foreground">
-                      {derniere ? `${derniere.filiere} — ${derniere.niveau} (${derniere.annee})` : "Aucune"}
+                      {passage ? `${stu.classe} (${stu.annee})` : `Nouvel étudiant${inscription ? `, préinscrit le ${formatDate(inscription.dateInscription)}` : ""}`}
                     </td>
                     <td className="px-4 py-3 text-muted-foreground">
-                      {derniere ? formatDate(derniere.dateInscription) : "—"}
+                      {jury ? `${DECISION_ANNUELLE_LABELS[jury.ligne.decisionFinale]} · ${jury.ligne.creditsObtenus}/${jury.ligne.creditsTotal} crédits` : "—"}
+                    </td>
+                    <td className={cn("px-4 py-3", stu.soldeDu > 0 ? "text-amber-700 dark:text-amber-300 font-medium" : "text-muted-foreground")}>
+                      {stu.soldeDu > 0 ? formatCFA(stu.soldeDu) : "—"}
+                    </td>
+                    <td className="px-4 py-3 text-xs">
+                      {eligibilite.decision === "allowed" ? (
+                        <span className="text-emerald-700 dark:text-emerald-400 font-medium">Possible</span>
+                      ) : (
+                        <div className={bloque ? "text-red-700 dark:text-red-400" : "text-amber-700 dark:text-amber-300"}>
+                          <p className="font-medium">{bloque ? "Bloquée" : "Sous conditions"}</p>
+                          <ul className="list-disc ml-4">{eligibilite.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+                        </div>
+                      )}
                     </td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
+          </div>
         )}
       </div>
+
+      <p className="text-xs text-muted-foreground mt-4">
+        L&apos;impayé d&apos;un étudiant le suit dans sa nouvelle année. Les frais de {annee || "l'année"} ne sont pas facturés ici : utilisez ensuite Finances &gt; Quittance &gt; Émission en masse, classe par classe.
+      </p>
     </div>
   );
 }

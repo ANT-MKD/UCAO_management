@@ -79,11 +79,12 @@ describe("Options d'un niveau", () => {
     const { classeMo } = classesOptions(x);
     const l2 = x.St.findClassePedagogique(x.lsg.id, "L2", ANNEE_TEST)!;
     const fatou = inscrireDans(x, "Fatou", "SOW", l2);
-    const ins = x.S.registerReinscription({ etudiantId: fatou.id, annee: ANNEE_TEST, filiereId: x.lsg.id, classeId: classeMo.id, niveau: "L3", statut: "actif", soldeDu: 0 });
+    // Déjà inscrite cette année en L2 : un changement de classe est une correction.
+    const ins = x.S.registerInscriptionCorrection({ etudiantId: fatou.id, annee: ANNEE_TEST, filiereId: x.lsg.id, classeId: classeMo.id, niveau: "L3", statut: "actif" }, "Changement de niveau");
     expect(ins.specialite).toBe("Management des Organisations");
     expect(ins.classe).toBe("LSG3-MO-25/26");
     const sansOption = x.St.findClassePedagogique(x.lsg.id, "L3", ANNEE_TEST)!;
-    expect(() => x.S.registerReinscription({ etudiantId: fatou.id, annee: ANNEE_TEST, filiereId: x.lsg.id, classeId: sansOption.id, niveau: "L3", statut: "actif", soldeDu: 0 }))
+    expect(() => x.S.registerReinscription({ etudiantId: fatou.id, annee: ANNEE_TEST, filiereId: x.lsg.id, classeId: sansOption.id, niveau: "L3", statut: "actif" }))
       .toThrow(/classe d'une option \(MO ou RH\)/);
   });
 
@@ -97,7 +98,7 @@ describe("Options d'un niveau", () => {
     const resultat = x.S.ouvrirAnneeSuivante(annee.id, (e) => (e.id === ibrahima.id ? "meme_niveau" : e.id === mamadou.id ? "monter" : "exclure"));
     expect(resultat.optionAChoisir).toBe(1);
     const insMamadou = x.S.getInscriptionsByEtudiant(mamadou.id).filter((i) => i.annee === "2026-2027");
-    expect(insMamadou).toEqual([]);
+    expect(insMamadou).toMatchObject([{ niveau: "L3", classeId: "", statut: "preinscrit" }]);
     const insIbrahima = x.S.getInscriptionsByEtudiant(ibrahima.id).find((i) => i.annee === "2026-2027")!;
     expect(insIbrahima.classe).toBe("LSG3-MO-26/27");
     expect(insIbrahima.specialite).toBe("Management des Organisations");

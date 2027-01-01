@@ -9,7 +9,7 @@ import { FILIERES, NIVEAUX, ANNEES_ACADEMIQUES } from "@/data/mockData";
 import { useStudentStore, useAllInscriptions, useAnneeActuelle } from "@/hooks/useStudentStore";
 import { useClasses } from "@/hooks/useStructureStore";
 import { useModelesFrais } from "@/hooks/useFinanceSettingsStore";
-import { registerReinscription } from "@/data/studentStore";
+import { inscriptionConfirmee, registerReinscription } from "@/data/studentStore";
 import { useAuth } from "@/contexts/AuthContext";
 import { cn } from "@/lib/utils";
 import { optionsDuNiveau } from "@/data/optionNiveauStore";
@@ -100,10 +100,15 @@ export default function FicheInscriptionPage() {
     const modele = modelesFrais.find((m) => m.id === modeleFraisId);
     setSaving(true);
     try {
+      // Déjà inscrits pour cette année : laissés de côté, sans bloquer les autres.
+      const dejaInscrits = [...selectedIds].filter((id) => inscriptionConfirmee(id, annee));
+      if (dejaInscrits.length > 0) {
+        const noms = dejaInscrits.map((id) => etudiants.find((e) => e.id === id)).map((e) => (e ? `${e.prenom} ${e.nom}` : "")).filter(Boolean);
+        toast.warning(`Déjà inscrit(s) en ${annee}, non réinscrit(s) : ${noms.join(", ")}. Pour changer de classe : Correction d'inscription.`);
+      }
       let count = 0;
       for (const id of selectedIds) {
-        const etudiant = etudiants.find((e) => e.id === id);
-        if (!etudiant) continue;
+        if (dejaInscrits.includes(id) || !etudiants.some((e) => e.id === id)) continue;
         registerReinscription({
           etudiantId: id,
           annee,
@@ -111,7 +116,6 @@ export default function FicheInscriptionPage() {
           classeId,
           niveau: niveau.alias,
           statut: "actif",
-          soldeDu: etudiant.soldeDu,
           specialite: optionChoisie ? optionChoisie.intitule : specialite.trim() || undefined,
           modeleFraisId: modele?.id,
           modeleFrais: modele?.intitule,
@@ -119,7 +123,7 @@ export default function FicheInscriptionPage() {
         });
         count += 1;
       }
-      toast.success(`${count} étudiant(s) inscrit(s) dans ${classeResolue?.nom} (${annee})`);
+      if (count > 0) toast.success(`${count} étudiant(s) inscrit(s) dans ${classeResolue?.nom} (${annee})`);
       setSelectedIds(new Set());
       setSearchQuery("");
     } catch (err) {

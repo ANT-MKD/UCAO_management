@@ -1,4 +1,4 @@
-import { getEtudiantById } from "./studentStore";
+import { getEtudiantById, STATUT_DIPLOME } from "./studentStore";
 import { getDerogationsPaiement, derogationActivePour } from "./derogationPaiementStore";
 import { getDeliberations, DECISION_LABELS, type DeliberationLigne } from "./deliberationStore";
 import { computeCreditsCumulesParcours } from "./bulletinEngine";
@@ -64,6 +64,10 @@ export function checkReinscriptionEligibility(etudiantId: string, niveauCible?: 
   if (etudiant.statut === "abandon") {
     blocked = true;
     reasons.push("Étudiant en abandon — réintégration requise avant réinscription");
+  }
+  if (etudiant.statut === STATUT_DIPLOME && (!niveauCible || niveauCible.alias === etudiant.niveau)) {
+    blocked = true;
+    reasons.push(`Étudiant diplômé : son cycle est terminé en ${etudiant.niveau}`);
   }
   if (etudiant.soldeDu > 0) {
     const derogation = derogationActivePour(getDerogationsPaiement(), etudiantId, "reinscription");

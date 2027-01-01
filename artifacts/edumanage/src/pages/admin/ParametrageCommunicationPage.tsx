@@ -295,7 +295,7 @@ const CHAMP_LABELS: Record<ChampRegleGroupe, string> = {
 const OPERATEUR_LABELS: Record<OperateurRegleGroupe, string> = {
   egal: "égal à", different: "différent de", superieurA: "supérieur à", inferieurA: "inférieur à",
 };
-const STATUT_OPTIONS = ["inscrit", "preinscrit", "suspendu", "abandon"];
+const STATUT_OPTIONS = ["inscrit", "preinscrit", "suspendu", "abandon", "diplome"];
 
 function RegleValeurInput({ regle, onChange, classes }: { regle: RegleGroupePersonnalise; onChange: (v: string) => void; classes: ReturnType<typeof useClasses> }) {
   if (regle.champ === "filiereId") {
