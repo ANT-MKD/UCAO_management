@@ -173,11 +173,11 @@ describe("Confirmer une inscription", () => {
       ],
     });
     const grille = Fr.fraisDeLaGrille(l2.filiereId, "L2", SUIVANTE, "modele-test");
-    const exclus = Fr.fraisUniquesDejaPayes(grille, true);
+    expect(x.S.estAncien(ousmane.id, SUIVANTE)).toBe(true);
+    const exclus = new Set(Fr.lignesUneSeuleFois(grille).map((l) => l.id));
     expect([...exclus]).toEqual(["l-unique"]);
-    expect(Fr.fraisUniquesDejaPayes(grille, false).size).toBe(0);
     Fr.appliquerFraisDeLAnnee({
-      etudiantId: ousmane.id, modeleFraisId: "modele-test", modeleFraisIntitule: "Test", regleesMaintenant: new Set(["l-scol#1"]), obligatoiresExclus: exclus,
+      etudiantId: ousmane.id, modeleFraisId: "modele-test", modeleFraisIntitule: "Test", regleesMaintenant: new Set(["l-scol#1"]), lignesExclues: exclus,
       dateOperation: "2026-11-05", reglement: { date: "2026-11-05", moyen: "Espèces", reference: "" }, acteurId: x.admin.id,
     });
     // 50 000 de dette + 2 échéances de 100 000 restantes ; mutuelle et 1re échéance réglées.

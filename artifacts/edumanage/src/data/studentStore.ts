@@ -2018,6 +2018,12 @@ export function inscriptionConfirmee(etudiantId: string, annee: string): Inscrip
   return store.inscriptions.find((i) => i.etudiantId === etudiantId && i.annee === annee && i.statut !== "abandon" && !STATUTS_A_CONFIRMER.has(i.statut));
 }
 
+/** Ancien pour cette année : il a déjà été inscrit une année précédente (redoublants compris). Une
+ * préinscription jamais confirmée n'en fait pas un ancien. */
+export function estAncien(etudiantId: string, annee: string): boolean {
+  return getInscriptionsByEtudiant(etudiantId).some((i) => i.annee < annee && !STATUTS_A_CONFIRMER.has(i.statut));
+}
+
 /** Inscrit l'étudiant pour l'année et met sa fiche à jour. Une inscription par année : celle qui
  * attend d'être confirmée l'est sur place, et un étudiant déjà inscrit n'est pas réinscrit (un
  * changement de classe ou de filière passe par la correction, qui garde l'historique). Le solde

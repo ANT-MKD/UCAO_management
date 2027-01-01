@@ -31,6 +31,15 @@ export interface LigneGrilleFrais {
   /** Échéances définies manuellement (date + montant chacune) — remplace le partage automatique
    * par nbEcheances/dateLimite quand présent. La somme doit égaler `montant`. */
   echeancesPersonnalisees?: EcheancePersonnalisee[];
+  /** Payée une seule fois dans la scolarité : elle n'est pas refacturée à un ancien. Absent =
+   * déduit de l'intitulé (voir payeeUneSeuleFois). */
+  uneSeuleFois?: boolean;
+}
+
+/** Ligne payée une seule fois dans la scolarité : la case de la grille, sinon un intitulé qui le dit
+ * (« Inscription unique »). */
+export function payeeUneSeuleFois(ligne: Pick<LigneGrilleFrais, "intitule" | "uneSeuleFois">): boolean {
+  return ligne.uneSeuleFois ?? /\bunique\b/i.test(ligne.intitule);
 }
 
 export interface GrilleFraisRecord {

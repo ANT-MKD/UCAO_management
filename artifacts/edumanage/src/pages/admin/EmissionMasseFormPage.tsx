@@ -9,8 +9,9 @@ import { useStudentStore, useAnneesAcademiques, usePaiements } from "@/hooks/use
 import { useEncaissements } from "@/hooks/useEncaissementStore";
 import { useModelesFrais } from "@/hooks/useFinanceSettingsStore";
 import { useGrillesFrais } from "@/hooks/useGrilleFraisStore";
-import { getGrilleFrais, getModelesFraisDisponibles } from "@/data/grilleFraisStore";
+import { getGrilleFrais, getModelesFraisDisponibles, payeeUneSeuleFois, type LigneGrilleFrais } from "@/data/grilleFraisStore";
 import { lignesDejaFacturees } from "@/data/fraisInscription";
+import { estAncien } from "@/data/studentStore";
 import {
   addEmissionMasse,
   findActiveEmissionForClasse,
@@ -47,7 +48,8 @@ export default function EmissionMasseFormPage() {
   const [niveauId, setNiveauId] = useState("");
   const [classeId, setClasseId] = useState("");
   const [modeleFraisId, setModeleFraisId] = useState("");
-  const [ligneIds, setLigneIds] = useState<string[]>([]);
+  /** Lignes cochées ou décochées à la main ; sans choix, tout est coché sauf ce que la classe ne doit pas. */
+  const [choixLignes, setChoixLignes] = useState<Record<string, boolean>>({});
   /** Cases cochées ou décochées à la main ; sans choix, un étudiant déjà facturé est décoché. */
   const [choix, setChoix] = useState<Record<string, boolean>>({});
   const [dateFacturation, setDateFacturation] = useState(todayPlus(0));
@@ -70,28 +72,43 @@ export default function EmissionMasseFormPage() {
   }, [filiereId, niveau, annee, modelesFrais]);
 
   const grille = filiereId && niveau && modeleFraisId ? getGrilleFrais(filiereId, niveau.alias, annee, modeleFraisId) : undefined;
-  const grilleTotal = montantGrilleLignes(filiereId, niveau?.alias ?? "", annee, modeleFraisId, ligneIds);
   const classeStudents = selectedClasse
     ? etudiants.filter((e) => e.classeId === selectedClasse.id && e.statut !== "suspendu")
     : [];
-  const lignesChoisies = (grille?.lignes ?? []).filter((l) => ligneIds.includes(l.id));
-  const dejaFacturees = new Map(classeStudents.map((e) => [e.id, lignesDejaFacturees(e.id, annee, lignesChoisies)]));
+  // Une ligne payée une seule fois (« Inscription unique ») ne se facture qu'aux nouveaux. Dans une
+  // classe sans nouveau, elle est décochée ; la recocher à la main la facture à toute la classe.
+  const anciens = new Set(classeStudents.filter((e) => estAncien(e.id, annee)).map((e) => e.id));
+  const nbNouveaux = classeStudents.length - anciens.size;
+  const sansNouveau = anciens.size > 0 && nbNouveaux === 0;
+  const estLigneCochee = (l: LigneGrilleFrais) => choixLignes[l.id] ?? !(sansNouveau && payeeUneSeuleFois(l));
+  const lignesChoisies = (grille?.lignes ?? []).filter(estLigneCochee);
+  const ligneIds = lignesChoisies.map((l) => l.id);
+  const lignesNouveaux = sansNouveau ? [] : lignesChoisies.filter(payeeUneSeuleFois);
+  const lignesAnciens = lignesChoisies.filter((l) => !lignesNouveaux.includes(l));
+  const lignesDues = (id: string) => (anciens.has(id) ? lignesAnciens : lignesChoisies);
+  const totalPour = (lignes: LigneGrilleFrais[]) => montantGrilleLignes(filiereId, niveau?.alias ?? "", annee, modeleFraisId, lignes.map((l) => l.id));
+  const montantsDifferents = anciens.size > 0 && lignesNouveaux.length > 0;
+  const rienAFacturer = (id: string) => lignesChoisies.length > 0 && lignesDues(id).length === 0;
+
+  const dejaFacturees = new Map(classeStudents.map((e) => [e.id, lignesDejaFacturees(e.id, annee, lignesDues(e.id))]));
   const estDejaFacture = (id: string) => (dejaFacturees.get(id)?.length ?? 0) > 0;
-  const estRetenu = (id: string) => choix[id] ?? !estDejaFacture(id);
+  const estRetenu = (id: string) => !rienAFacturer(id) && (choix[id] ?? !estDejaFacture(id));
   const includedStudents = classeStudents.filter((e) => estRetenu(e.id));
   const nbDecochesFactures = classeStudents.filter((e) => estDejaFacture(e.id) && !estRetenu(e.id)).length;
-  const facturesEnPartie = classeStudents.some((e) => estDejaFacture(e.id) && dejaFacturees.get(e.id)!.length < lignesChoisies.length);
+  const facturesEnPartie = classeStudents.some((e) => estDejaFacture(e.id) && dejaFacturees.get(e.id)!.length < lignesDues(e.id).length);
 
   const activeExisting = classeId ? findActiveEmissionForClasse(classeId, annee) : undefined;
 
+  // Autre classe : les lignes payées une seule fois reprennent leur état par défaut, qui en dépend.
   useEffect(() => {
     setChoix({});
+    const uniques = new Set(grille?.lignes.filter(payeeUneSeuleFois).map((l) => l.id));
+    setChoixLignes((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => !uniques.has(id))));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [classeId]);
 
-  // Par défaut, toutes les lignes de la grille sont sélectionnées ; l'admin peut en décocher.
   useEffect(() => {
-    setLigneIds(grille?.lignes.map((l) => l.id) ?? []);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    setChoixLignes({});
   }, [grille?.id]);
 
   const handleFiliereChange = (id: string) => {
@@ -113,8 +130,22 @@ export default function EmissionMasseFormPage() {
     setModeleFraisId("");
   };
 
-  const toggleLigne = (id: string) => {
-    setLigneIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  const toggleLigne = (l: LigneGrilleFrais) => {
+    const cochee = estLigneCochee(l);
+    setChoixLignes((prev) => ({ ...prev, [l.id]: !cochee }));
+  };
+
+  /** Ce qu'il advient d'une ligne payée une seule fois, selon la classe et la case. */
+  const mentionUneSeuleFois = (l: LigneGrilleFrais): string | null => {
+    if (!payeeUneSeuleFois(l) || anciens.size === 0) return null;
+    const auxAnciens = anciens.size > 1 ? `aux ${anciens.size} anciens` : "à l'ancien";
+    if (sansNouveau) {
+      return estLigneCochee(l)
+        ? `Payé une seule fois, mais coché à la main : facturé aussi ${auxAnciens}.`
+        : "Payé une seule fois : décoché, la classe n'a que des anciens.";
+    }
+    if (!estLigneCochee(l)) return null;
+    return `Payé une seule fois : facturé ${nbNouveaux > 1 ? `aux ${nbNouveaux} nouveaux` : "au nouveau"}, pas ${auxAnciens}.`;
   };
 
   const toggleEtudiant = (id: string) => {
@@ -167,6 +198,7 @@ export default function EmissionMasseFormPage() {
       commentaire,
       emisPar: currentUser?.name ?? "Administration",
       etudiantIds: includedStudents.map((e) => e.id),
+      lignesExclues: Object.fromEntries(includedStudents.filter((e) => anciens.has(e.id)).map((e) => [e.id, lignesNouveaux.map((l) => l.id)])),
     });
 
     toast.success(`Émission ${record.reference} générée pour ${includedStudents.length} étudiant(s)`);
@@ -295,6 +327,7 @@ export default function EmissionMasseFormPage() {
                 <div className="space-y-2">
                   {grille.lignes.map((l) => {
                     const checked = ligneIds.includes(l.id);
+                    const mention = mentionUneSeuleFois(l);
                     return (
                       <label
                         key={l.id}
@@ -304,10 +337,15 @@ export default function EmissionMasseFormPage() {
                         )}
                       >
                         <span className="flex items-center gap-2.5">
-                          <input type="checkbox" checked={checked} onChange={() => toggleLigne(l.id)} className="rounded" />
-                          <span className="font-medium text-foreground">{l.intitule}</span>
-                          <span className="text-xs text-muted-foreground">
-                            {l.modalite === "echeances" ? `Échéances (${l.echeancesPersonnalisees?.length ?? l.nbEcheances ?? 1})` : "Avant inscription"}
+                          <input type="checkbox" checked={checked} onChange={() => toggleLigne(l)} className="rounded" data-testid={`emm-ligne-${l.id}`} />
+                          <span>
+                            <span className="font-medium text-foreground">{l.intitule}</span>{" "}
+                            <span className="text-xs text-muted-foreground">
+                              {l.modalite === "echeances" ? `Échéances (${l.echeancesPersonnalisees?.length ?? l.nbEcheances ?? 1})` : "Avant inscription"}
+                            </span>
+                            {mention && (
+                              <span className="block text-[11px] text-amber-700 dark:text-amber-300" data-testid={`emm-unique-${l.id}`}>{mention}</span>
+                            )}
                           </span>
                         </span>
                         <span className="text-sm font-semibold text-foreground">{formatCFA(l.montant)}</span>
@@ -315,9 +353,17 @@ export default function EmissionMasseFormPage() {
                     );
                   })}
                 </div>
-                <div className="flex justify-between mt-3 pt-3 border-t border-border text-sm font-bold">
-                  <span>Montant par étudiant</span>
-                  <span className="text-primary">{formatCFA(grilleTotal)}</span>
+                <div className="mt-3 pt-3 border-t border-border text-sm font-bold space-y-1" data-testid="emm-montants">
+                  <div className="flex justify-between">
+                    <span>{montantsDifferents ? "Montant par nouveau" : "Montant par étudiant"}</span>
+                    <span className="text-primary">{formatCFA(totalPour(lignesChoisies))}</span>
+                  </div>
+                  {montantsDifferents && (
+                    <div className="flex justify-between">
+                      <span>Montant par ancien</span>
+                      <span className="text-primary">{formatCFA(totalPour(lignesAnciens))}</span>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -342,13 +388,18 @@ export default function EmissionMasseFormPage() {
                     return (
                       <label key={e.id} className="flex items-center justify-between gap-3 px-3 py-2 text-sm cursor-pointer hover:bg-muted/30">
                         <span className="flex items-center gap-2">
-                          <input type="checkbox" checked={!excluded} onChange={() => toggleEtudiant(e.id)} className="rounded" data-testid={`emm-etudiant-${e.id}`} />
+                          <input type="checkbox" checked={!excluded} onChange={() => toggleEtudiant(e.id)} disabled={rienAFacturer(e.id)} className="rounded" data-testid={`emm-etudiant-${e.id}`} />
                           <span className={cn(excluded && "text-muted-foreground line-through")}>
                             {e.prenom} {e.nom}
                           </span>
+                          {montantsDifferents && anciens.has(e.id) && (
+                            <span className="text-[11px] text-muted-foreground" data-testid={`emm-ancien-${e.id}`}>
+                              Ancien{rienAFacturer(e.id) && " : rien à facturer"}
+                            </span>
+                          )}
                           {deja.length > 0 && (
                             <span className="text-[11px] text-amber-700 dark:text-amber-300" data-testid={`emm-deja-${e.id}`}>
-                              Déjà facturé{deja.length < lignesChoisies.length && ` : ${deja.map((l) => l.intitule).join(", ")}`}
+                              Déjà facturé{deja.length < lignesDues(e.id).length && ` : ${deja.map((l) => l.intitule).join(", ")}`}
                             </span>
                           )}
                         </span>

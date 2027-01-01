@@ -112,6 +112,8 @@ export interface AddEmissionMassePayload {
   emisPar: string;
   /** Étudiants effectivement facturés (après exclusions) */
   etudiantIds: string[];
+  /** Lignes choisies à ne pas facturer à certains étudiants (ligne payée une seule fois, pour un ancien). */
+  lignesExclues?: Readonly<Record<string, readonly string[]>>;
 }
 
 /**
@@ -123,8 +125,6 @@ export interface AddEmissionMassePayload {
 export function addEmissionMasse(payload: AddEmissionMassePayload): EmissionMasseRecord {
   const grille = getGrilleFrais(payload.filiereId, payload.niveau, payload.annee, payload.modeleFraisId);
   const lignes = (grille?.lignes ?? []).filter((l) => payload.ligneIds.includes(l.id));
-  const lignesObligatoires = lignes.filter((l) => l.modalite === "avant_inscription");
-  const lignesEcheancier = lignes.filter((l) => l.modalite === "echeances");
 
   const etudiants = getEtudiants().filter((e) => payload.etudiantIds.includes(e.id));
   const emisLe = new Date().toISOString().slice(0, 10);
@@ -134,6 +134,9 @@ export function addEmissionMasse(payload: AddEmissionMassePayload): EmissionMass
 
   const quittanceIds: string[] = [];
   for (const etu of etudiants) {
+    const dues = lignes.filter((l) => !payload.lignesExclues?.[etu.id]?.includes(l.id));
+    const lignesObligatoires = dues.filter((l) => l.modalite === "avant_inscription");
+    const lignesEcheancier = dues.filter((l) => l.modalite === "echeances");
     if (lignesObligatoires.length > 0) {
       quittanceIds.push(
         emettreQuittanceBrute({

@@ -15,6 +15,7 @@ import {
   calculerEcheances,
   nbEcheancesEffectif,
   formatDateGrille,
+  payeeUneSeuleFois,
   resoudreDateGrille,
   periodeAnneeScolaire,
   dupliquerGrilleFrais,
@@ -561,6 +562,16 @@ export default function GrilleFraisPage() {
                               <option key={t.id} value={t.id}>{t.intitule}</option>
                             ))}
                           </select>
+                          <label className="mt-1.5 flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer" title="Cette ligne n'est facturée qu'aux nouveaux : les anciens, redoublants compris, l'ont déjà payée.">
+                            <input
+                              type="checkbox"
+                              checked={payeeUneSeuleFois(l)}
+                              onChange={(e) => updateLigne(l.id, { uneSeuleFois: e.target.checked })}
+                              className="rounded"
+                              data-testid={`grille-ligne-unique-${l.id}`}
+                            />
+                            Payé une seule fois (nouveaux seulement)
+                          </label>
                         </td>
                         <td className="px-3 py-3">
                           <input
@@ -796,7 +807,7 @@ export default function GrilleFraisPage() {
       <FormModal open={importOpen} onClose={() => setImportOpen(false)} title="Importer une grille tarifaire" size="sm">
         <div className="space-y-4">
           <p className="text-sm text-muted-foreground">
-            Fichier Excel (.xlsx) avec les colonnes Filière, Niveau, Année, Modèle de frais, Intitulé, Montant, Modalité, Échéances, Date début, Date limite (dates au format JJ/MM/AAAA).
+            Fichier Excel (.xlsx) avec les colonnes Filière, Niveau, Année, Modèle de frais, Intitulé, Montant, Modalité, Échéances, Date début, Date limite (dates au format JJ/MM/AAAA), Une seule fois (Oui ou Non).
             Le fichier remplace intégralement les grilles pour les combinaisons qu&apos;il contient.
           </p>
           <div className="flex flex-wrap gap-2">
