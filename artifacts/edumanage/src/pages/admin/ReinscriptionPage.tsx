@@ -10,13 +10,14 @@ import { UserAvatar } from "@/components/admin/UserAvatar";
 import { FILIERES, NIVEAUX } from "@/data/mockData";
 import { getModelesFraisDisponibles } from "@/data/grilleFraisStore";
 import {
-  appliquerFraisDeLAnnee, dateEcheanceLisible, fraisDeLaGrille, fraisSansExclus, fraisUniquesDejaPayes, libelleEcheance, quittancesDeLAnnee, repartitionFrais,
+  appliquerFraisDeLAnnee, dateEcheanceLisible, fraisDeLaGrille, fraisSansExclus, libelleEcheance, lignesUneSeuleFois, quittancesDeLAnnee, repartitionFrais,
 } from "@/data/fraisInscription";
 import { useGrillesFrais } from "@/hooks/useGrilleFraisStore";
 import { useClasses } from "@/hooks/useStructureStore";
 import { useModelesFrais, useModesPaiementFinance } from "@/hooks/useFinanceSettingsStore";
 import { STATUTS_INSCRIPTION } from "@/lib/inscriptionConstants";
 import {
+  estAncien,
   estDernierNiveau,
   getEtudiantByMatricule,
   inscriptionAConfirmer,
@@ -137,7 +138,11 @@ export default function ReinscriptionPage() {
     || (modelesDisponibles.some((m) => m.id === student?.modeleFraisId) ? student?.modeleFraisId : undefined)
     || (modelesDisponibles.length === 1 ? modelesDisponibles[0].id : "");
   const grille = niveauCible && modeleFraisId ? fraisDeLaGrille(selectedFiliere, niveauCible.alias, anneeActuelle, modeleFraisId) : undefined;
-  const exclus = exclusChoisis ?? fraisUniquesDejaPayes(grille, !!student?.inscriptionUniquePayee);
+  // Ce qui ne se paie qu'une fois dans la scolarité est décoché d'office pour un ancien.
+  const uniques = lignesUneSeuleFois(grille);
+  const ancien = !!student && estAncien(student.id, anneeActuelle);
+  const exclus = exclusChoisis ?? new Set(ancien ? uniques.map((l) => l.id) : []);
+  const lignesADecocher = grille ? [...grille.obligatoires, ...uniques.filter((l) => l.modalite === "echeances")] : [];
   const frais = fraisSansExclus(grille, exclus);
   const repartition = frais ? repartitionFrais(frais, regle ? echeancesReglees : new Set()) : undefined;
   const dejaFactures = student ? quittancesDeLAnnee(student.id, anneeActuelle) : [];
@@ -203,7 +208,7 @@ export default function ReinscriptionPage() {
           modeleFraisId,
           modeleFraisIntitule: modele?.intitule ?? "",
           regleesMaintenant: regle ? echeancesReglees : new Set(),
-          obligatoiresExclus: exclus,
+          lignesExclues: exclus,
           dateOperation: today,
           reglement: regle && repartition.montantMaintenant > 0 ? { date: today, moyen, reference: reference.trim() } : undefined,
           acteurId: currentUser.id,
@@ -483,23 +488,23 @@ export default function ReinscriptionPage() {
 
               {grille && repartition && (
                 <>
-                  {grille.obligatoires.length > 0 && (
+                  {lignesADecocher.length > 0 && (
                     <div className="rounded-xl border border-border p-3 space-y-1.5">
                       <p className="text-xs font-semibold text-foreground">Frais obligatoires — décochez ceux à ne pas facturer</p>
-                      {grille.obligatoires.map((l) => (
+                      {lignesADecocher.map((l) => (
                         <label key={l.id} className="flex items-center gap-2 text-xs px-1 py-1 rounded-lg hover:bg-muted">
                           <input type="checkbox" checked={!exclus.has(l.id)} className="w-3.5 h-3.5 rounded" data-testid={`reinscription-frais-${l.id}`}
                             onChange={() => { const n = new Set(exclus); if (n.has(l.id)) n.delete(l.id); else n.add(l.id); setExclusChoisis(n); }} />
-                          <span className="flex-1 text-muted-foreground">{l.intitule}{exclus.has(l.id) && student.inscriptionUniquePayee ? " (déjà payé, non refacturé)" : ""}</span>
+                          <span className="flex-1 text-muted-foreground">{l.intitule}{exclus.has(l.id) && ancien && uniques.includes(l) ? " (payé une seule fois, non refacturé)" : ""}</span>
                           <span className="font-medium">{formatCFA(l.montant)}</span>
                         </label>
                       ))}
                     </div>
                   )}
-                  {grille.echeances.length > 0 && (
+                  {frais && frais.echeances.length > 0 && (
                     <div className="rounded-xl border border-border p-3 space-y-1.5">
                       <p className="text-xs font-semibold text-foreground">Échéances{regle ? " — cochez celles réglées maintenant" : ""}</p>
-                      {grille.echeances.map((e) => (
+                      {frais.echeances.map((e) => (
                         <label key={e.id} className="flex items-center gap-2 text-xs px-1 py-1 rounded-lg hover:bg-muted">
                           {regle && (
                             <input type="checkbox" checked={echeancesReglees.has(e.id)} className="w-3.5 h-3.5 rounded" data-testid={`reinscription-echeance-${e.index}`}

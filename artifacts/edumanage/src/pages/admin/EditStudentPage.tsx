@@ -13,9 +13,9 @@ import { useGrillesFrais } from "@/hooks/useGrilleFraisStore";
 import { useAuth } from "@/contexts/AuthContext";
 import { enregistrerFicheEtudiant } from "@/data/modificationEtudiant";
 import { getModelesFraisDisponibles } from "@/data/grilleFraisStore";
-import { appliquerFraisDeLAnnee, dateEcheanceLisible, fraisDeLaGrille, libelleEcheance, quittancesDeLAnnee, repartitionFrais } from "@/data/fraisInscription";
+import { appliquerFraisDeLAnnee, dateEcheanceLisible, fraisDeLaGrille, fraisSansExclus, libelleEcheance, lignesUneSeuleFois, quittancesDeLAnnee, repartitionFrais } from "@/data/fraisInscription";
 import { FILIERES } from "@/data/mockData";
-import type { ComplementDossierPayload, EtudiantRecord, FicheEtudiantPayload } from "@/data/studentStore";
+import { estAncien, type ComplementDossierPayload, type EtudiantRecord, type FicheEtudiantPayload } from "@/data/studentStore";
 import { DOCUMENTS_INSCRIPTION, SERIES_BAC, TYPES_ADMISSION } from "@/lib/inscriptionConstants";
 import { lireFichierPourStockage, ouvrirFichier } from "@/lib/stockageLocal";
 import { TELEPHONE_EXEMPLE } from "@/lib/telephone";
@@ -159,7 +159,11 @@ function CompleterDossier({ etudiant }: { etudiant: EtudiantRecord }) {
   const [moyen, setMoyen] = useState("");
   const [reference, setReference] = useState("");
   const [dateOperation, setDateOperation] = useState(() => new Date().toISOString().slice(0, 10));
-  const frais = modeleFraisId ? fraisDeLaGrille(etudiant.filiereId, etudiant.niveau, etudiant.annee, modeleFraisId) : undefined;
+  const grille = modeleFraisId ? fraisDeLaGrille(etudiant.filiereId, etudiant.niveau, etudiant.annee, modeleFraisId) : undefined;
+  // Ce qui ne se paie qu'une fois dans la scolarité n'est pas refacturé à un ancien.
+  const nonRefacturees = estAncien(etudiant.id, etudiant.annee) ? lignesUneSeuleFois(grille) : [];
+  const lignesExclues = new Set(nonRefacturees.map((l) => l.id));
+  const frais = fraisSansExclus(grille, lignesExclues);
   const repartition = frais ? repartitionFrais(frais, echeancesReglees) : undefined;
 
   const emettreFrais = () => {
@@ -175,6 +179,7 @@ function CompleterDossier({ etudiant }: { etudiant: EtudiantRecord }) {
         modeleFraisId,
         modeleFraisIntitule: modele?.intitule ?? "",
         regleesMaintenant: echeancesReglees,
+        lignesExclues,
         dateOperation,
         reglement: regle ? { date: dateOperation, moyen, reference: reference.trim() } : undefined,
         acteurId: currentUser.id,
@@ -456,6 +461,11 @@ function CompleterDossier({ etudiant }: { etudiant: EtudiantRecord }) {
                 )}
                 {frais && repartition && (
                   <>
+                    {nonRefacturees.length > 0 && (
+                      <p className="text-xs text-muted-foreground" data-testid="frais-non-refactures">
+                        Payé une seule fois, non refacturé à un ancien : {nonRefacturees.map((l) => l.intitule).join(", ")}.
+                      </p>
+                    )}
                     {frais.obligatoires.length > 0 && (
                       <div className="rounded-xl border border-border p-3 space-y-1.5">
                         <p className="text-xs font-semibold text-foreground">Frais obligatoires (à l&apos;inscription)</p>

@@ -2,11 +2,11 @@ import * as XLSX from "xlsx";
 import { FILIERES, NIVEAUX } from "@/data/mockData";
 import type { ModeleFraisRecord } from "@/data/financeSettingsStore";
 import type { GrilleFraisRecord, LigneGrilleFrais, ModaliteFrais } from "@/data/grilleFraisStore";
-import { makeGrilleFraisId, makeLigneGrilleFraisId, normaliserDateGrille, formatDateGrille } from "@/data/grilleFraisStore";
+import { makeGrilleFraisId, makeLigneGrilleFraisId, normaliserDateGrille, formatDateGrille, payeeUneSeuleFois } from "@/data/grilleFraisStore";
 
 const HEADERS = [
   "Filière", "Niveau", "Année", "Modèle de frais",
-  "Intitulé", "Montant", "Modalité", "Échéances", "Date début", "Date limite",
+  "Intitulé", "Montant", "Modalité", "Échéances", "Date début", "Date limite", "Une seule fois",
 ] as const;
 
 const DIACRITICS_RE = new RegExp("[\\u0300-\\u036f]", "g");
@@ -69,13 +69,17 @@ export async function parseGrilleFraisExcel(file: File, modelesFrais: ModeleFrai
     const dateDebut = modalite === "echeances" ? normaliserDateGrille(get(raw, "date debut", "date début")) : undefined;
     const dateLimite = modalite === "echeances" ? normaliserDateGrille(get(raw, "date limite", "date fin")) : undefined;
 
+    // « Oui » / « Non » ; vide ou colonne absente (ancien fichier) : déduit de l'intitulé.
+    const uneSeuleFoisTxt = str(get(raw, "une seule fois")).toLowerCase();
+    const uneSeuleFois = uneSeuleFoisTxt === "oui" ? true : uneSeuleFoisTxt === "non" ? false : undefined;
+
     const key = makeGrilleFraisId(filiere.id, niveauRec.alias, annee, modele.id);
     let group = groups.get(key);
     if (!group) {
       group = { filiereId: filiere.id, niveau: niveauRec.alias, annee, modeleFraisId: modele.id, lignes: [] };
       groups.set(key, group);
     }
-    group.lignes.push({ id: makeLigneGrilleFraisId(), intitule, montant, modalite, nbEcheances, dateDebut, dateLimite });
+    group.lignes.push({ id: makeLigneGrilleFraisId(), intitule, montant, modalite, nbEcheances, dateDebut, dateLimite, uneSeuleFois });
   }
 
   return Array.from(groups.entries()).map(([id, g]) => ({ id, ...g }));
@@ -84,8 +88,8 @@ export async function parseGrilleFraisExcel(file: File, modelesFrais: ModeleFrai
 export function downloadGrilleFraisTemplate() {
   const sample: (string | number)[][] = [
     [...HEADERS],
-    ["LPIG", "L3", "2025-2026", "Privé", "Frais d'inscription", 120000, "Avant inscription", "", "", ""],
-    ["LPIG", "L3", "2025-2026", "Privé", "Frais de scolarité", 520000, "Échéances", 8, "10/11/2025", "10/06/2026"],
+    ["LPIG", "L3", "2025-2026", "Privé", "Frais d'inscription", 120000, "Avant inscription", "", "", "", "Non"],
+    ["LPIG", "L3", "2025-2026", "Privé", "Frais de scolarité", 520000, "Échéances", 8, "10/11/2025", "10/06/2026", "Non"],
   ];
   const ws = XLSX.utils.aoa_to_sheet(sample);
   const wb = XLSX.utils.book_new();
@@ -110,6 +114,7 @@ export function exportGrillesFraisExcel(grilles: GrilleFraisRecord[], modelesFra
         l.nbEcheances ?? "",
         formatDateGrille(l.dateDebut),
         formatDateGrille(l.dateLimite),
+        payeeUneSeuleFois(l) ? "Oui" : "Non",
       ]);
     }
   }

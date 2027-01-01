@@ -5,6 +5,7 @@ import {
   calculerEcheances,
   getGrilleFrais,
   nbEcheancesEffectif,
+  payeeUneSeuleFois,
   periodeAnneeScolaire,
   type LigneGrilleFrais,
 } from "./grilleFraisStore";
@@ -51,17 +52,20 @@ export function fraisDeLaGrille(filiereId: string, niveauAlias: string, annee: s
   return { obligatoires: grille.lignes.filter((l) => l.modalite === "avant_inscription"), echeances };
 }
 
-/** Les mêmes frais sans les rubriques obligatoires écartées. */
+/** Les mêmes frais sans les lignes écartées (par id de ligne), échéances comprises. */
 export function fraisSansExclus(frais: FraisDeLaGrille | undefined, exclus?: ReadonlySet<string>): FraisDeLaGrille | undefined {
   if (!frais || !exclus || exclus.size === 0) return frais;
-  return { ...frais, obligatoires: frais.obligatoires.filter((l) => !exclus.has(l.id)) };
+  return {
+    obligatoires: frais.obligatoires.filter((l) => !exclus.has(l.id)),
+    echeances: frais.echeances.filter((e) => !exclus.has(e.ligne.id)),
+  };
 }
 
-/** Rubriques payées une seule fois dans la scolarité (« Inscription unique ») : elles ne se
- * refacturent pas à un étudiant qui les a déjà réglées. */
-export function fraisUniquesDejaPayes(frais: FraisDeLaGrille | undefined, inscriptionUniquePayee: boolean): Set<string> {
-  if (!frais || !inscriptionUniquePayee) return new Set();
-  return new Set(frais.obligatoires.filter((l) => /\bunique\b/i.test(l.intitule)).map((l) => l.id));
+/** Lignes payées une seule fois dans la scolarité (« Inscription unique ») : elles ne se
+ * refacturent pas à un ancien. */
+export function lignesUneSeuleFois(frais: FraisDeLaGrille | undefined): LigneGrilleFrais[] {
+  if (!frais) return [];
+  return [...new Set([...frais.obligatoires, ...frais.echeances.map((e) => e.ligne)])].filter(payeeUneSeuleFois);
 }
 
 /** « Scolarité — Échéance 3/8 », avec sa date (jour, mois, année) si demandée : « … (10/01/2027) ».
@@ -282,8 +286,8 @@ export function appliquerFraisDeLAnnee(options: {
   modeleFraisId: string;
   modeleFraisIntitule: string;
   regleesMaintenant: ReadonlySet<string>;
-  /** Frais obligatoires à ne pas facturer (inscription unique déjà payée, à la réinscription). */
-  obligatoiresExclus?: ReadonlySet<string>;
+  /** Lignes de la grille à ne pas facturer (payées une seule fois, pour un ancien). */
+  lignesExclues?: ReadonlySet<string>;
   dateOperation: string;
   reglement?: ReglementInscription;
   acteurId: string;
@@ -293,7 +297,7 @@ export function appliquerFraisDeLAnnee(options: {
   if (quittancesDeLAnnee(etudiant.id, etudiant.annee).length > 0) {
     throw new Error(`Des quittances existent déjà pour ${etudiant.annee} : rien n'est émis ici, réglez-les à la caisse.`);
   }
-  const frais = fraisSansExclus(fraisDeLaGrille(etudiant.filiereId, etudiant.niveau, etudiant.annee, options.modeleFraisId), options.obligatoiresExclus);
+  const frais = fraisSansExclus(fraisDeLaGrille(etudiant.filiereId, etudiant.niveau, etudiant.annee, options.modeleFraisId), options.lignesExclues);
   if (!frais || (frais.obligatoires.length === 0 && frais.echeances.length === 0)) {
     throw new Error("Aucune grille tarifaire pour ce modèle de frais sur la filière, le niveau et l'année de l'étudiant.");
   }
