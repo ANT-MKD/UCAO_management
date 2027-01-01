@@ -36,11 +36,6 @@ export const TYPES_FRAIS_INSCRIPTION = [
   { id: "pack_complet", label: "Pack complet (inscription + tenue)" },
 ] as const;
 
-export const MODES_SCOLARITE = [
-  { value: "mensualite", label: "Mensualité" },
-  { value: "annuelle", label: "Annuelle (totalité de l'année)" },
-] as const;
-
 export const NIVEAUX_ETUDE = [
   "Licence",
   "Master",

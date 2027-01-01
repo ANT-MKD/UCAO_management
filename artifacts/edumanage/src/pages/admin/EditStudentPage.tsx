@@ -161,13 +161,12 @@ function CompleterDossier({ etudiant }: { etudiant: EtudiantRecord }) {
   const [dateOperation, setDateOperation] = useState(() => new Date().toISOString().slice(0, 10));
   const frais = modeleFraisId ? fraisDeLaGrille(etudiant.filiereId, etudiant.niveau, etudiant.annee, modeleFraisId) : undefined;
   const repartition = frais ? repartitionFrais(frais, echeancesReglees) : undefined;
-  const moyenChoisi = moyen || modesPaiement[0]?.intitule || "";
 
   const emettreFrais = () => {
     if (!currentUser || !frais || !repartition) return;
     const modele = modelesFrais.find((m) => m.id === modeleFraisId);
     const resume = regle
-      ? `${formatCFA(repartition.montantMaintenant)} réglés maintenant (${moyenChoisi}), ${formatCFA(repartition.montantTotal - repartition.montantMaintenant)} facturés à leurs échéances`
+      ? `${formatCFA(repartition.montantMaintenant)} réglés maintenant (${moyen}), ${formatCFA(repartition.montantTotal - repartition.montantMaintenant)} facturés à leurs échéances`
       : `${formatCFA(repartition.montantTotal)} facturés, rien de réglé`;
     if (!confirm(`Émettre les frais ${etudiant.annee} de ${etudiant.prenom} ${etudiant.nom} (${modele?.intitule ?? ""}) : ${resume} ?`)) return;
     try {
@@ -177,7 +176,7 @@ function CompleterDossier({ etudiant }: { etudiant: EtudiantRecord }) {
         modeleFraisIntitule: modele?.intitule ?? "",
         regleesMaintenant: echeancesReglees,
         dateOperation,
-        reglement: regle ? { date: dateOperation, moyen: moyenChoisi, reference: reference.trim() } : undefined,
+        reglement: regle ? { date: dateOperation, moyen, reference: reference.trim() } : undefined,
         acteurId: currentUser.id,
       });
       toast.success(`Frais ${etudiant.annee} émis pour ${etudiant.prenom} ${etudiant.nom}.`);
@@ -486,8 +485,9 @@ function CompleterDossier({ etudiant }: { etudiant: EtudiantRecord }) {
                     </label>
                     {regle && (
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                        <Champ label="Mode de paiement" htmlFor="frais-mode">
-                          <select id="frais-mode" value={moyenChoisi} onChange={(e) => setMoyen(e.target.value)} className={inputClass} data-testid="frais-mode">
+                        <Champ label="Mode de paiement *" htmlFor="frais-mode">
+                          <select id="frais-mode" value={moyen} onChange={(e) => setMoyen(e.target.value)} className={inputClass} data-testid="frais-mode">
+                            <option value="">Sélectionner</option>
                             {modesPaiement.map((m) => <option key={m.id} value={m.intitule}>{m.intitule}</option>)}
                           </select>
                         </Champ>
@@ -500,7 +500,7 @@ function CompleterDossier({ etudiant }: { etudiant: EtudiantRecord }) {
                       <div className="flex justify-between"><span>Réglé maintenant</span><span className="font-semibold text-primary">{formatCFA(regle ? repartition.montantMaintenant : 0)}</span></div>
                       <div className="flex justify-between"><span>Reste à régler</span><span className="font-semibold">{formatCFA(repartition.montantTotal - (regle ? repartition.montantMaintenant : 0))}</span></div>
                     </div>
-                    <button type="button" onClick={emettreFrais} disabled={enCours || repartition.montantTotal === 0}
+                    <button type="button" onClick={emettreFrais} disabled={enCours || repartition.montantTotal === 0 || (regle && !moyen)}
                       className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-40" data-testid="frais-emettre">
                       <CreditCard size={14} /> Émettre les frais de l&apos;année
                     </button>

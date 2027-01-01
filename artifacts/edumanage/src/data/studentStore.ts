@@ -1539,6 +1539,13 @@ export function nextNiveau(niveau: string): string {
   return map[niveau] ?? niveau;
 }
 
+/** Dernier niveau d'un cycle : un étudiant admis n'y monte plus, il est diplômé. */
+const DERNIERS_NIVEAUX = new Set(["L3", "BTS2", "M2"]);
+
+export function estDernierNiveau(niveau: string): boolean {
+  return DERNIERS_NIVEAUX.has(niveau);
+}
+
 function findClasse(filiereId: string, niveau: string, annee: string, optionId?: string) {
   return findClassePedagogique(filiereId, niveau, annee, optionId);
 }
@@ -1992,13 +1999,30 @@ export interface ReinscriptionPayload {
   classeId: string;
   niveau: string;
   statut: string;
-  soldeDu: number;
   specialite?: string;
   modeleFraisId?: string;
   modeleFrais?: string;
   effectuePar?: string;
 }
 
+/** Inscription pas encore confirmée : préinscription du passage d'année, nouvel étudiant en attente.
+ * La dernière en date, si une correction a suivi la préinscription. */
+const STATUTS_A_CONFIRMER = new Set(["preinscrit", "en_attente"]);
+
+export function inscriptionAConfirmer(etudiantId: string, annee: string): InscriptionRecord | undefined {
+  return store.inscriptions.filter((i) => i.etudiantId === etudiantId && i.annee === annee && STATUTS_A_CONFIRMER.has(i.statut)).at(-1);
+}
+
+/** Inscription confirmée de l'étudiant pour cette année (l'abandon n'en est plus une). */
+export function inscriptionConfirmee(etudiantId: string, annee: string): InscriptionRecord | undefined {
+  return store.inscriptions.find((i) => i.etudiantId === etudiantId && i.annee === annee && i.statut !== "abandon" && !STATUTS_A_CONFIRMER.has(i.statut));
+}
+
+/** Inscrit l'étudiant pour l'année et met sa fiche à jour. Une inscription par année : celle qui
+ * attend d'être confirmée l'est sur place, et un étudiant déjà inscrit n'est pas réinscrit (un
+ * changement de classe ou de filière passe par la correction, qui garde l'historique). Le solde
+ * n'est jamais touché ici : une dette de l'année passée suit l'étudiant, seuls une facture, un
+ * règlement ou un avoir la changent. */
 function creerInscriptionEtMettreAJourEtudiant(
   payload: ReinscriptionPayload,
   type: InscriptionRecord["type"],
@@ -2015,8 +2039,14 @@ function creerInscriptionEtMettreAJourEtudiant(
   // saisie explicite (relevé : « Spécialité : MANAGEMENT DES ORGANISATIONS »).
   const option = getOptionById(classe?.optionId);
 
+  const enAttente = type === "correction" ? undefined : inscriptionAConfirmer(payload.etudiantId, payload.annee);
+  const confirmee = type === "correction" ? undefined : inscriptionConfirmee(payload.etudiantId, payload.annee);
+  if (confirmee) {
+    throw new Error(`${etudiant.prenom} ${etudiant.nom} est déjà inscrit(e) en ${payload.annee} (${confirmee.classe || confirmee.niveau}) : pour changer sa classe, utilisez la correction d'inscription.`);
+  }
+
   const inscription: InscriptionRecord = {
-    id: `ins-${payload.etudiantId}-${payload.annee}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    id: enAttente?.id ?? `ins-${payload.etudiantId}-${payload.annee}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     etudiantId: payload.etudiantId,
     annee: payload.annee,
     filiere: filiere?.code ?? etudiant.filiere,
@@ -2025,18 +2055,24 @@ function creerInscriptionEtMettreAJourEtudiant(
     classe: classe?.nom ?? "",
     classeId: payload.classeId,
     statut: payload.statut,
-    type,
-    dateInscription: new Date().toISOString().slice(0, 10),
-    soldeDu: payload.soldeDu,
-    specialite: payload.specialite?.trim() || option?.intitule,
-    modeleFraisId: payload.modeleFraisId,
-    modeleFrais: payload.modeleFrais,
+    // Un nouvel étudiant confirmé garde sa première inscription et sa date.
+    type: enAttente?.type === "premiere" ? "premiere" : type,
+    dateInscription: enAttente?.type === "premiere" ? enAttente.dateInscription : new Date().toISOString().slice(0, 10),
+    soldeDu: etudiant.soldeDu,
+    specialite: payload.specialite?.trim() || option?.intitule || enAttente?.specialite,
+    modeleFraisId: payload.modeleFraisId ?? enAttente?.modeleFraisId,
+    modeleFrais: payload.modeleFrais ?? enAttente?.modeleFrais,
     motif,
     effectuePar: payload.effectuePar,
   };
 
-  store.inscriptions.push(inscription);
+  if (enAttente) store.inscriptions = store.inscriptions.map((i) => (i.id === enAttente.id ? inscription : i));
+  else store.inscriptions.push(inscription);
 
+  if (etudiant.classeId !== payload.classeId) {
+    if (etudiant.classeId) incrementClasseEffectif(etudiant.classeId, -1);
+    if (payload.classeId) incrementClasseEffectif(payload.classeId, 1);
+  }
   etudiant.annee = payload.annee;
   etudiant.filiere = inscription.filiere;
   etudiant.filiereId = payload.filiereId;
@@ -2044,8 +2080,6 @@ function creerInscriptionEtMettreAJourEtudiant(
   etudiant.classe = inscription.classe;
   etudiant.classeId = payload.classeId;
   etudiant.statut = payload.statut;
-  if (etudiant.soldeDu !== payload.soldeDu) motiver("Inscription de l'année");
-  etudiant.soldeDu = payload.soldeDu;
 
   persist();
   return inscription;
@@ -2064,11 +2098,25 @@ export function registerInscriptionCorrection(payload: ReinscriptionPayload, mot
 }
 
 /** Ce que devient un étudiant actif lors du passage d'année : "monter" (niveau suivant, cas
- * normal — admis ou admis avec dette AJAC), "meme_niveau" (redouble), "exclure" (aucune
- * préinscription, il quitte l'établissement), "attendre" (aucune décision fiable disponible —
- * on ne préinscrit personne au hasard, l'étudiant sera traité plus tard, à la main ou en
- * relançant l'ouverture d'année une fois la délibération faite). */
-export type DecisionPassageAnnee = "monter" | "meme_niveau" | "exclure" | "attendre";
+ * normal — admis ou admis avec dette AJAC ; en dernière année, il est diplômé), "meme_niveau"
+ * (redouble), "exclure" (aucune préinscription, il quitte l'établissement), "attendre" (aucune
+ * décision fiable disponible — on ne préinscrit personne au hasard, l'étudiant sera traité plus
+ * tard, à la main ou en relançant l'ouverture d'année une fois la délibération faite),
+ * "solder_dettes" (admis en dernière année mais une UE d'une année passée reste à valider : ni
+ * diplômé, ni préinscrit). */
+export type DecisionPassageAnnee = "monter" | "meme_niveau" | "exclure" | "attendre" | "solder_dettes";
+
+/** Statut d'un étudiant admis en dernière année : il quitte les listes de l'année suivante, sa
+ * fiche garde sa classe (relevés, attestations). */
+export const STATUT_DIPLOME = "diplome";
+
+/** Marque diplômé un étudiant admis en dernière année (sans changer ses inscriptions ni son solde). */
+export function marquerDiplome(etudiantId: string): void {
+  const etudiant = getEtudiantById(etudiantId);
+  if (!etudiant || etudiant.statut === STATUT_DIPLOME) return;
+  etudiant.statut = STATUT_DIPLOME;
+  persist();
+}
 
 export interface ResultatPassageAnnee {
   count: number;
@@ -2076,9 +2124,13 @@ export interface ResultatPassageAnnee {
   classesCreated: number;
   enAttente: number;
   exclus: number;
-  /** Étudiants qui montent dans un niveau à options (L2 → L3 Sciences de Gestion) : aucune
-   * préinscription, l'option (MO ou RH) se choisit à la réinscription. */
+  /** Étudiants préinscrits dans un niveau à options (L2 → L3 Sciences de Gestion) sans classe :
+   * l'option (MO ou RH) se choisit à l'inscription définitive. Comptés dans `count`. */
   optionAChoisir: number;
+  /** Admis en dernière année (L3, BTS2, M2). */
+  diplomes: number;
+  /** Admis en dernière année avec une UE encore en dette : ni diplômés, ni préinscrits. */
+  dettesASolder: number;
 }
 
 export function promoteAcademicYear(
@@ -2086,7 +2138,7 @@ export function promoteAcademicYear(
   resoudreDecision?: (etudiant: EtudiantRecord) => DecisionPassageAnnee,
 ): ResultatPassageAnnee {
   const source = store.annees.find((a) => a.id === sourceAnneeId);
-  if (!source) return { count: 0, nextLabel: "", classesCreated: 0, enAttente: 0, exclus: 0, optionAChoisir: 0 };
+  if (!source) return { count: 0, nextLabel: "", classesCreated: 0, enAttente: 0, exclus: 0, optionAChoisir: 0, diplomes: 0, dettesASolder: 0 };
 
   const nextLabel = nextAnneeLabel(source.libelle);
   const exists = store.annees.some((a) => a.libelle === nextLabel);
@@ -2116,6 +2168,32 @@ export function promoteAcademicYear(
   let enAttente = 0;
   let exclus = 0;
   let optionAChoisir = 0;
+  let diplomes = 0;
+  let dettesASolder = 0;
+
+  const classeCible = (e: EtudiantRecord, niveau: string, option?: { id: string; code: string }) => {
+    const cacheKey = `${e.filiereId}|${niveau}|${option?.id ?? ""}`;
+    const existante = findClasse(e.filiereId, niveau, nextLabel, option?.id) ?? classesCreees.get(cacheKey);
+    const niveauRecord = NIVEAUX.find((n) => n.filiereId === e.filiereId && n.alias === niveau);
+    if (existante || !niveauRecord) return existante;
+    // La classe cible n'existe pas encore : on la crée automatiquement au lieu de rattacher
+    // silencieusement l'étudiant à sa classe de l'année source (bug historique — l'étudiant se
+    // retrouvait "préinscrit" dans une classe du mauvais niveau/année).
+    const classeSource = e.classeId ? getClasseById(e.classeId) : undefined;
+    const filiere = FILIERES.find((f) => f.id === e.filiereId);
+    const creee = upsertClasse({
+      nom: nomClasseStandard(filiere?.code ?? e.filiere, niveau, nextLabel, option?.code),
+      filiereId: e.filiereId,
+      niveauId: niveauRecord.id,
+      optionId: option?.id,
+      max: classeSource?.max ?? 40,
+      annee: nextLabel,
+      salleParDefautId: classeSource?.salleParDefautId,
+    });
+    classesCreees.set(cacheKey, creee);
+    return creee;
+  };
+
   for (const e of actifs) {
     const already = store.inscriptions.some(
       (i) => i.etudiantId === e.id && i.annee === nextLabel,
@@ -2125,40 +2203,30 @@ export function promoteAcademicYear(
     const decision = resoudreDecision ? resoudreDecision(e) : "monter";
     if (decision === "exclure") { exclus++; continue; }
     if (decision === "attendre") { enAttente++; continue; }
+    if (decision === "solder_dettes") { dettesASolder++; continue; }
+    if (decision === "monter" && estDernierNiveau(e.niveau)) {
+      if (e.statut !== STATUT_DIPLOME) { e.statut = STATUT_DIPLOME; diplomes++; }
+      continue;
+    }
+    // Jury rouvert puis corrigé en « redouble » après un premier passage : il n'est plus diplômé.
+    if (e.statut === STATUT_DIPLOME) e.statut = "inscrit";
 
     const niveau = decision === "meme_niveau" ? e.niveau : nextNiveau(e.niveau);
     const niveauRecord = NIVEAUX.find((n) => n.filiereId === e.filiereId && n.alias === niveau);
     const classeSource = e.classeId ? getClasseById(e.classeId) : undefined;
 
     // Niveau à options : l'étudiant qui y est déjà (redoublant de L3) garde son option ; celui qui
-    // y monte la choisit à la réinscription — on ne l'affecte pas au hasard à MO ou à RH.
+    // y monte est préinscrit sans classe et la choisit à l'inscription définitive — on ne l'affecte
+    // pas au hasard à MO ou à RH. Les classes des options sont prêtes à le recevoir.
     const options = optionsDuNiveau(niveauRecord?.id);
     const optionSource = getOptionById(classeSource?.optionId);
     const option = options.find((o) => o.id === optionSource?.id) ?? options.find((o) => o.code === optionSource?.code);
-    if (options.length > 0 && !option) { optionAChoisir++; continue; }
-
-    const cacheKey = `${e.filiereId}|${niveau}|${option?.id ?? ""}`;
-    let classe = findClasse(e.filiereId, niveau, nextLabel, option?.id) ?? classesCreees.get(cacheKey);
-
-    // La classe cible n'existe pas encore : on la crée automatiquement au lieu de rattacher
-    // silencieusement l'étudiant à sa classe de l'année source (bug historique — l'étudiant se
-    // retrouvait "préinscrit" dans une classe du mauvais niveau/année).
-    if (!classe) {
-      if (niveauRecord) {
-        const filiere = FILIERES.find((f) => f.id === e.filiereId);
-        const nom = nomClasseStandard(filiere?.code ?? e.filiere, niveau, nextLabel, option?.code);
-        classe = upsertClasse({
-          nom,
-          filiereId: e.filiereId,
-          niveauId: niveauRecord.id,
-          optionId: option?.id,
-          max: classeSource?.max ?? 40,
-          annee: nextLabel,
-          salleParDefautId: classeSource?.salleParDefautId,
-        });
-        classesCreees.set(cacheKey, classe);
-      }
+    const sansOption = options.length > 0 && !option;
+    if (sansOption) {
+      for (const o of options) classeCible(e, niveau, o);
+      optionAChoisir++;
     }
+    const classe = sansOption ? undefined : classeCible(e, niveau, option);
 
     store.inscriptions.push({
       id: `ins-pre-${e.id}-${nextLabel}`,
@@ -2167,19 +2235,19 @@ export function promoteAcademicYear(
       filiere: e.filiere,
       filiereId: e.filiereId,
       niveau,
-      classe: classe?.nom ?? e.classe,
-      classeId: classe?.id ?? e.classeId,
+      classe: classe?.nom ?? (sansOption ? "Option à choisir" : "En attente d'affectation"),
+      classeId: classe?.id ?? "",
       statut: "preinscrit",
       type: "reinscription",
       dateInscription: new Date().toISOString().slice(0, 10),
-      soldeDu: 0,
+      soldeDu: e.soldeDu,
       specialite: option?.intitule,
     });
     count++;
   }
 
   persist();
-  return { count, nextLabel, classesCreated: classesCreees.size, enAttente, exclus, optionAChoisir };
+  return { count, nextLabel, classesCreated: classesCreees.size, enAttente, exclus, optionAChoisir, diplomes, dettesASolder };
 }
 
 /** Un niveau est "d'entrée" pour sa filière s'il n'existe aucun autre niveau de la même filière

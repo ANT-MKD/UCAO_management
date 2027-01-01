@@ -8,20 +8,26 @@ import {
 import { PageHeader } from "@/components/admin/PageHeader";
 import { UserAvatar } from "@/components/admin/UserAvatar";
 import { FILIERES, NIVEAUX } from "@/data/mockData";
-import { getGrilleFrais } from "@/data/grilleFraisStore";
+import { getModelesFraisDisponibles } from "@/data/grilleFraisStore";
+import {
+  appliquerFraisDeLAnnee, dateEcheanceLisible, fraisDeLaGrille, fraisSansExclus, fraisUniquesDejaPayes, libelleEcheance, quittancesDeLAnnee, repartitionFrais,
+} from "@/data/fraisInscription";
 import { useGrillesFrais } from "@/hooks/useGrilleFraisStore";
 import { useClasses } from "@/hooks/useStructureStore";
-import { useModesPaiementFinance } from "@/hooks/useFinanceSettingsStore";
+import { useModelesFrais, useModesPaiementFinance } from "@/hooks/useFinanceSettingsStore";
+import { STATUTS_INSCRIPTION } from "@/lib/inscriptionConstants";
 import {
-  STATUTS_INSCRIPTION, STATUTS_PAIEMENT, MODES_SCOLARITE,
-} from "@/lib/inscriptionConstants";
-import {
+  estDernierNiveau,
   getEtudiantByMatricule,
+  inscriptionAConfirmer,
+  inscriptionConfirmee,
+  nextNiveau,
   registerReinscription,
   registerPaiement,
-  emettreQuittanceBrute,
   type EtudiantRecord,
 } from "@/data/studentStore";
+import { decisionPassageAnnee } from "@/data/passageAnnee";
+import { useAuth } from "@/contexts/AuthContext";
 import { checkReinscriptionEligibility, getDerniereDecisionAnnuelle, getDerniereLigneDeliberation, LIBELLE_DECISION_REINSCRIPTION } from "@/data/reinscriptionEligibility";
 import { DECISION_ANNUELLE_LABELS } from "@/data/deliberationAnnuelleStore";
 import { DECISION_LABELS } from "@/data/deliberationStore";
@@ -38,7 +44,7 @@ const STEPS = [
   { id: 1, label: "Recherche", icon: Search },
   { id: 2, label: "Vérifications", icon: AlertTriangle },
   { id: 3, label: "Inscription N+1", icon: ClipboardCheck },
-  { id: 4, label: "Paiement", icon: CreditCard },
+  { id: 4, label: "Frais", icon: CreditCard },
   { id: 5, label: "Confirmation", icon: Check },
 ];
 
@@ -47,14 +53,6 @@ interface Step3Data {
   niveauId: string;
   classeId: string;
   statut: string;
-}
-
-interface Step4Data {
-  modeScolarite: string;
-  montant: number;
-  moyenPaiement: string;
-  statutPaiement: string;
-  reference?: string;
 }
 
 export default function ReinscriptionPage() {
@@ -69,20 +67,34 @@ export default function ReinscriptionPage() {
   const [student, setStudent] = useState<EtudiantRecord | null>(null);
   const [searchError, setSearchError] = useState("");
   const [step3Data, setStep3Data] = useState<Step3Data | null>(null);
-  const [step4Data, setStep4Data] = useState<Step4Data | null>(null);
+  const { currentUser } = useAuth();
+  const modelesFrais = useModelesFrais();
+  // Frais de l'année : grille tarifaire du modèle choisi, rubriques écartées, règlement du jour.
+  const [modeleChoisi, setModeleChoisi] = useState("");
+  const [exclusChoisis, setExclusChoisis] = useState<Set<string> | null>(null);
+  const [echeancesReglees, setEcheancesReglees] = useState<Set<string>>(new Set());
+  const [regle, setRegle] = useState(false);
+  const [montantLibre, setMontantLibre] = useState("");
+  const [moyen, setMoyen] = useState("");
+  const [reference, setReference] = useState("");
 
   const form3 = useForm<Step3Data>({
     defaultValues: { filiereId: "", niveauId: "", classeId: "", statut: "actif" },
   });
-  const form4 = useForm<Step4Data>({
-    defaultValues: {
-      modeScolarite: "mensualite",
-      montant: 0,
-      moyenPaiement: "Wave",
-      statutPaiement: "paye",
-      reference: "",
-    },
-  });
+  /** Filière, niveau et classe proposés : la préinscription du passage d'année, sinon ce que le
+   * jury de l'année a décidé. */
+  const proposerInscription = (found: EtudiantRecord) => {
+    const pre = inscriptionAConfirmer(found.id, anneeActuelle);
+    const monte = !pre && found.annee !== anneeActuelle && !estDernierNiveau(found.niveau) && decisionPassageAnnee(found) === "monter";
+    const filiereId = pre?.filiereId ?? found.filiereId;
+    const alias = pre?.niveau ?? (monte ? nextNiveau(found.niveau) : found.niveau);
+    form3.setValue("filiereId", filiereId);
+    form3.setValue("niveauId", NIVEAUX.find((n) => n.alias === alias && n.filiereId === filiereId)?.id ?? "");
+    form3.setValue("classeId", pre?.classeId ?? "");
+    setModeleChoisi("");
+    setExclusChoisis(null);
+    setEcheancesReglees(new Set());
+  };
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -92,12 +104,10 @@ export default function ReinscriptionPage() {
       const found = getEtudiantByMatricule(m);
       if (found) {
         setStudent(found);
-        form3.setValue("filiereId", found.filiereId);
-        const niveau = NIVEAUX.find((n) => n.alias === found.niveau && n.filiereId === found.filiereId);
-        if (niveau) form3.setValue("niveauId", niveau.id);
+        proposerInscription(found);
       }
     }
-  }, [form3]);
+  }, [form3, anneeActuelle]);
 
   const selectedFiliere = form3.watch("filiereId");
   const selectedNiveau = form3.watch("niveauId");
@@ -118,27 +128,30 @@ export default function ReinscriptionPage() {
     );
   }, [classes, selectedFiliere, selectedNiveau, anneeActuelle]);
 
-  const fraisRef = useMemo(() => {
-    const niveau = NIVEAUX.find((n) => n.id === selectedNiveau);
-    if (!niveau || !student?.modeleFraisId) return null;
-    const grille = getGrilleFrais(selectedFiliere, niveau.alias, anneeActuelle, student.modeleFraisId);
-    if (!grille) return null;
-    const scolariteAnnuelle = grille.lignes.filter((l) => l.modalite === "echeances").reduce((s, l) => s + l.montant, 0);
-    return scolariteAnnuelle > 0 ? { scolariteAnnuelle } : null;
-  }, [selectedFiliere, selectedNiveau, anneeActuelle, student]);
-
-  const montantSuggere = useMemo(() => {
-    if (!fraisRef) return 0;
-    return form4.watch("modeScolarite") === "annuelle"
-      ? fraisRef.scolariteAnnuelle
-      : Math.round(fraisRef.scolariteAnnuelle / 10);
-  }, [fraisRef, form4.watch("modeScolarite")]);
+  const niveauCible = NIVEAUX.find((n) => n.id === selectedNiveau);
+  const modelesDisponibles = (() => {
+    const ids = new Set(niveauCible ? getModelesFraisDisponibles(selectedFiliere, niveauCible.alias, anneeActuelle) : []);
+    return modelesFrais.filter((m) => ids.has(m.id));
+  })();
+  const modeleFraisId = modeleChoisi
+    || (modelesDisponibles.some((m) => m.id === student?.modeleFraisId) ? student?.modeleFraisId : undefined)
+    || (modelesDisponibles.length === 1 ? modelesDisponibles[0].id : "");
+  const grille = niveauCible && modeleFraisId ? fraisDeLaGrille(selectedFiliere, niveauCible.alias, anneeActuelle, modeleFraisId) : undefined;
+  const exclus = exclusChoisis ?? fraisUniquesDejaPayes(grille, !!student?.inscriptionUniquePayee);
+  const frais = fraisSansExclus(grille, exclus);
+  const repartition = frais ? repartitionFrais(frais, regle ? echeancesReglees : new Set()) : undefined;
+  const dejaFactures = student ? quittancesDeLAnnee(student.id, anneeActuelle) : [];
+  const montantSansGrille = Math.max(0, Number(montantLibre) || 0);
+  const encaisse = dejaFactures.length > 0 ? 0 : repartition ? (regle ? repartition.montantMaintenant : 0) : montantSansGrille;
+  // Le mode de paiement se choisit : un encaissement ne prend pas le premier de la liste par défaut.
+  const moyenManquant = encaisse > 0 && !moyen;
+  const facture = dejaFactures.length > 0 ? 0 : repartition ? repartition.montantTotal : montantSansGrille;
 
   // Le passage se décide sur l'année : le jury de semestre ne sert de repère qu'en l'absence de délibération annuelle.
   const decisionAnnuelle = student ? getDerniereDecisionAnnuelle(student.id) : undefined;
   const ligneDeliberation = student && !decisionAnnuelle ? getDerniereLigneDeliberation(student.id) : undefined;
-  const niveauCible = NIVEAUX.find((n) => n.id === selectedNiveau);
   const eligibility = student ? checkReinscriptionEligibility(student.id, niveauCible) : null;
+  const dejaInscrit = student ? inscriptionConfirmee(student.id, anneeActuelle) : undefined;
   const derogations = useDerogationsPaiement();
   const derogationActive = student ? derogationActivePour(derogations, student.id, "reinscription") : undefined;
 
@@ -151,41 +164,23 @@ export default function ReinscriptionPage() {
       return;
     }
     setStudent(found);
-    form3.setValue("filiereId", found.filiereId);
-    const niveau = NIVEAUX.find((n) => n.alias === found.niveau && n.filiereId === found.filiereId);
-    if (niveau) form3.setValue("niveauId", niveau.id);
+    proposerInscription(found);
     setCurrentStep(2);
   };
 
   const handleStep3 = form3.handleSubmit((data) => {
     setStep3Data(data);
-    if (fraisRef) {
-      form4.setValue("montant", Math.round(fraisRef.scolariteAnnuelle / 10));
-    }
     setCurrentStep(4);
   });
 
-  const handleStep4 = form4.handleSubmit((data) => {
-    setStep4Data(data);
-    setCurrentStep(5);
-  });
-
   const handleConfirm = () => {
-    if (!student || !step3Data || !step4Data) return;
+    if (!student || !step3Data || !currentUser) return;
     const niveau = NIVEAUX.find((n) => n.id === step3Data.niveauId);
-    // montantSuggere n'est qu'une suggestion (dérivée de la grille tarifaire si le modèle de
-    // frais de l'étudiant est connu) — le montant réellement encaissé est celui saisi par
-    // l'admin, sans le plafonner à 0 quand aucune grille n'est trouvée (étudiant historique sans
-    // modeleFraisId, par exemple).
-    const montantPaye = step4Data.statutPaiement === "impaye" ? 0 : Math.max(0, step4Data.montant);
-    const resteDu = montantSuggere > 0 ? Math.max(0, montantSuggere - montantPaye) : 0;
+    const modele = modelesFrais.find((m) => m.id === modeleFraisId);
     const today = new Date().toISOString().split("T")[0];
-    const modeLabel = MODES_SCOLARITE.find((m) => m.value === step4Data.modeScolarite)?.label ?? "Scolarité";
-
     try {
-      // Solde remis à 0 puis reconstruit par les mêmes primitives que l'inscription initiale
-      // (registerPaiement/emettreQuittanceBrute) — pour qu'un vrai reçu/quittance existe au lieu
-      // de se contenter d'écraser soldeDu.
+      // Le solde de l'étudiant n'est pas touché : un impayé de l'an passé reste dû, et les frais de
+      // la nouvelle année s'y ajoutent par de vraies quittances.
       registerReinscription({
         etudiantId: student.id,
         annee: anneeActuelle,
@@ -193,35 +188,45 @@ export default function ReinscriptionPage() {
         classeId: step3Data.classeId,
         niveau: niveau?.alias ?? student.niveau,
         statut: step3Data.statut,
-        soldeDu: 0,
+        modeleFraisId: modele?.id,
+        modeleFrais: modele?.intitule,
+        effectuePar: currentUser.name,
       });
-
-      if (montantPaye > 0) {
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Réinscription impossible");
+      return;
+    }
+    try {
+      if (dejaFactures.length === 0 && frais && repartition && repartition.montantTotal > 0) {
+        appliquerFraisDeLAnnee({
+          etudiantId: student.id,
+          modeleFraisId,
+          modeleFraisIntitule: modele?.intitule ?? "",
+          regleesMaintenant: regle ? echeancesReglees : new Set(),
+          obligatoiresExclus: exclus,
+          dateOperation: today,
+          reglement: regle && repartition.montantMaintenant > 0 ? { date: today, moyen, reference: reference.trim() } : undefined,
+          acteurId: currentUser.id,
+        });
+      } else if (dejaFactures.length === 0 && !grille && montantSansGrille > 0) {
+        // Pas de grille tarifaire : seul le montant versé est enregistré.
         registerPaiement({
           etudiantId: student.id,
-          rubrique: `Réinscription — ${modeLabel}`,
-          montant: montantPaye,
-          moyen: step4Data.moyenPaiement,
-          reference: step4Data.reference || "",
+          rubrique: "Réinscription — Scolarité",
+          montant: montantSansGrille,
+          moyen,
+          reference: reference.trim(),
           date: today,
           statut: "paye",
-          lignes: [{ label: `Réinscription — ${modeLabel}`, montant: montantPaye }],
+          lignes: [{ label: "Réinscription — Scolarité", montant: montantSansGrille }],
           recordOnly: true,
         });
       }
-      if (resteDu > 0) {
-        emettreQuittanceBrute({
-          etudiantId: student.id,
-          date: today,
-          lignes: [{ label: `Réinscription — ${modeLabel} (solde)`, montant: resteDu }],
-          reference: `Réinscription ${student.matricule} — solde`,
-        });
-      }
-
-      setLocation(`/admin/students/${student.id}`);
+      toast.success(`${student.prenom} ${student.nom} est réinscrit(e) en ${anneeActuelle}.`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Réinscription impossible");
+      toast.error(`Réinscription enregistrée, mais les frais n'ont pas été émis : ${err instanceof Error ? err.message : "erreur inconnue"}`);
     }
+    setLocation(`/admin/students/${student.id}`);
   };
 
   const inputClass =
@@ -236,7 +241,7 @@ export default function ReinscriptionPage() {
           { label: "Réinscription" },
         ]}
         title="Réinscription d'un étudiant"
-        subtitle="Parcours court : recherche par matricule, vérifications et paiement scolarité uniquement"
+        subtitle="Parcours court : recherche par matricule, vérifications, classe et frais de la nouvelle année"
         actions={
           <button
             onClick={() => setLocation("/admin/students")}
@@ -325,8 +330,9 @@ export default function ReinscriptionPage() {
                   <AlertTriangle size={14} /> Impayés : {formatCFA(student.soldeDu)}
                 </p>
               ) : (
-                <p className="text-sm text-emerald-700">Aucun impayé sur l'année en cours</p>
+                <p className="text-sm text-emerald-700">Aucun impayé</p>
               )}
+              {student.soldeDu > 0 && <p className="text-xs text-muted-foreground mt-1">Ce montant reste dû après la réinscription.</p>}
             </div>
             <div className="rounded-xl border border-border p-4 bg-card">
               <p className="text-xs font-medium text-muted-foreground mb-1">
@@ -360,10 +366,16 @@ export default function ReinscriptionPage() {
               eligibility.decision === "conditional" && "bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200",
               eligibility.decision === "blocked" && "bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300",
             )} data-testid="reinscription-decision">
-              <p className="font-semibold mb-1">Réinscription : {LIBELLE_DECISION_REINSCRIPTION[eligibility.decision]}</p>
+              <p className="font-semibold mb-1">Réinscription{niveauCible ? ` en ${niveauCible.alias}` : ""} : {LIBELLE_DECISION_REINSCRIPTION[eligibility.decision]}</p>
               <ul className="list-disc ml-4">
                 {eligibility.reasons.map((r) => <li key={r}>{r}</li>)}
               </ul>
+            </div>
+          )}
+          {dejaInscrit && (
+            <div className="rounded-xl p-3 text-xs bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300" data-testid="reinscription-deja-inscrit">
+              <p className="font-semibold mb-1">Déjà inscrit(e) en {anneeActuelle} ({dejaInscrit.classe || dejaInscrit.niveau})</p>
+              <p>Pour changer sa classe cette année : Scolarité &gt; Inscription &gt; Correction d&apos;inscription. Pour l&apos;inscrire l&apos;an prochain : définissez d&apos;abord la nouvelle année comme courante (Académiques &gt; Années académiques).</p>
             </div>
           )}
           <div className="flex gap-3">
@@ -372,7 +384,7 @@ export default function ReinscriptionPage() {
             </button>
             <button
               onClick={() => setCurrentStep(3)}
-              disabled={eligibility?.decision === "blocked"}
+              disabled={eligibility?.decision === "blocked" || !!dejaInscrit}
               title={eligibility?.decision === "blocked" ? "Réinscription bloquée : voir les motifs ci-dessus" : undefined}
               className="flex-1 py-2.5 bg-primary text-white rounded-xl text-sm font-medium hover:bg-primary/90 flex items-center justify-center gap-2 disabled:bg-muted disabled:text-muted-foreground disabled:cursor-not-allowed"
               data-testid="reinscription-continuer"
@@ -391,7 +403,7 @@ export default function ReinscriptionPage() {
 
           <div>
             <label htmlFor="reinscription-champ-1" className="block text-xs font-medium text-muted-foreground mb-1.5">Filière</label>
-            <select id="reinscription-champ-1" {...form3.register("filiereId", { required: true })} className={inputClass}>
+            <select id="reinscription-champ-1" {...form3.register("filiereId", { required: true, onChange: () => { form3.setValue("niveauId", ""); form3.setValue("classeId", ""); } })} className={inputClass}>
               <option value="">— Choisir —</option>
               {FILIERES.filter((f) => f.statut === "actif").map((f) => (
                 <option key={f.id} value={f.id}>{f.code} — {f.nom}</option>
@@ -401,7 +413,7 @@ export default function ReinscriptionPage() {
 
           <div>
             <label htmlFor="reinscription-champ-2" className="block text-xs font-medium text-muted-foreground mb-1.5">Niveau</label>
-            <select id="reinscription-champ-2" {...form3.register("niveauId", { required: true })} className={inputClass}>
+            <select id="reinscription-champ-2" {...form3.register("niveauId", { required: true, onChange: () => form3.setValue("classeId", "") })} className={inputClass}>
               <option value="">— Choisir —</option>
               {niveauxFiliere.map((n) => (
                 <option key={n.id} value={n.id}>{n.nom} ({n.alias})</option>
@@ -428,78 +440,128 @@ export default function ReinscriptionPage() {
             </select>
           </div>
 
+          {eligibility?.decision === "blocked" && (
+            <ul className="list-disc ml-4 text-xs text-red-600 dark:text-red-400" role="alert">{eligibility.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+          )}
+
           <div className="flex gap-3 pt-2">
             <button type="button" onClick={() => setCurrentStep(2)} className="flex-1 py-2.5 border border-border rounded-xl text-sm hover:bg-muted">
               Retour
             </button>
-            <button type="submit" className="flex-1 py-2.5 bg-primary text-white rounded-xl text-sm font-medium hover:bg-primary/90">
-              Paiement scolarité
+            <button type="submit" disabled={eligibility?.decision === "blocked"} className="flex-1 py-2.5 bg-primary text-white rounded-xl text-sm font-medium hover:bg-primary/90 disabled:opacity-40" data-testid="reinscription-vers-frais">
+              Frais de l&apos;année
             </button>
           </div>
         </form>
       )}
 
       {currentStep === 4 && student && (
-        <form noValidate onSubmit={handleStep4} className="max-w-2xl mx-auto bg-card border border-border rounded-2xl p-6 space-y-4">
+        <form noValidate onSubmit={(e) => { e.preventDefault(); setCurrentStep(5); }} className="max-w-2xl mx-auto bg-card border border-border rounded-2xl p-6 space-y-4">
           <h3 className="font-bold flex items-center gap-2">
-            <CreditCard size={18} className="text-primary" /> Paiement scolarité uniquement
+            <CreditCard size={18} className="text-primary" /> Frais {anneeActuelle}
           </h3>
-          <p className="text-xs text-muted-foreground">
-            Les frais d'inscription unique ne sont pas refacturés (déjà payés :{" "}
-            {student.inscriptionUniquePayee ? "oui" : "non"}).
-          </p>
 
-          <div>
-            <label htmlFor="reinscription-champ-5" className="block text-xs font-medium text-muted-foreground mb-1.5">Mode scolarité</label>
-            <select id="reinscription-champ-5" {...form4.register("modeScolarite")} className={inputClass}>
-              {MODES_SCOLARITE.map((m) => (
-                <option key={m.value} value={m.value}>{m.label}</option>
-              ))}
-            </select>
-          </div>
-
-          {fraisRef && (
-            <p className="text-sm text-muted-foreground">
-              Montant suggéré : <strong>{formatCFA(montantSuggere)}</strong>
+          {dejaFactures.length > 0 ? (
+            <p className="text-sm text-muted-foreground" data-testid="reinscription-deja-facture">
+              Les frais {anneeActuelle} de cet étudiant sont déjà facturés ({dejaFactures.length} quittance{dejaFactures.length > 1 ? "s" : ""}) : rien n&apos;est réémis, les règlements se font à la caisse.
             </p>
+          ) : (
+            <>
+              {modelesDisponibles.length > 0 ? (
+                <div>
+                  <label htmlFor="reinscription-modele" className="block text-xs font-medium text-muted-foreground mb-1.5">Modèle de frais</label>
+                  <select id="reinscription-modele" value={modeleFraisId} onChange={(e) => { setModeleChoisi(e.target.value); setExclusChoisis(null); setEcheancesReglees(new Set()); }} className={inputClass} data-testid="reinscription-modele">
+                    <option value="">Sélectionner</option>
+                    {modelesDisponibles.map((m) => <option key={m.id} value={m.id}>{m.intitule}</option>)}
+                  </select>
+                </div>
+              ) : (
+                <p className="text-xs text-amber-700 dark:text-amber-300">
+                  Aucune grille tarifaire pour {niveauCible?.alias} en {anneeActuelle} : seul un montant versé peut être enregistré ici. Configurez la grille dans Finances &gt; Configuration des frais, puis facturez par Émission en masse.
+                </p>
+              )}
+
+              {grille && repartition && (
+                <>
+                  {grille.obligatoires.length > 0 && (
+                    <div className="rounded-xl border border-border p-3 space-y-1.5">
+                      <p className="text-xs font-semibold text-foreground">Frais obligatoires — décochez ceux à ne pas facturer</p>
+                      {grille.obligatoires.map((l) => (
+                        <label key={l.id} className="flex items-center gap-2 text-xs px-1 py-1 rounded-lg hover:bg-muted">
+                          <input type="checkbox" checked={!exclus.has(l.id)} className="w-3.5 h-3.5 rounded" data-testid={`reinscription-frais-${l.id}`}
+                            onChange={() => { const n = new Set(exclus); if (n.has(l.id)) n.delete(l.id); else n.add(l.id); setExclusChoisis(n); }} />
+                          <span className="flex-1 text-muted-foreground">{l.intitule}{exclus.has(l.id) && student.inscriptionUniquePayee ? " (déjà payé, non refacturé)" : ""}</span>
+                          <span className="font-medium">{formatCFA(l.montant)}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                  {grille.echeances.length > 0 && (
+                    <div className="rounded-xl border border-border p-3 space-y-1.5">
+                      <p className="text-xs font-semibold text-foreground">Échéances{regle ? " — cochez celles réglées maintenant" : ""}</p>
+                      {grille.echeances.map((e) => (
+                        <label key={e.id} className="flex items-center gap-2 text-xs px-1 py-1 rounded-lg hover:bg-muted">
+                          {regle && (
+                            <input type="checkbox" checked={echeancesReglees.has(e.id)} className="w-3.5 h-3.5 rounded" data-testid={`reinscription-echeance-${e.index}`}
+                              onChange={() => setEcheancesReglees((prev) => { const n = new Set(prev); if (n.has(e.id)) n.delete(e.id); else n.add(e.id); return n; })} />
+                          )}
+                          <span className="flex-1 text-muted-foreground">{libelleEcheance(e)} — {dateEcheanceLisible(e)}</span>
+                          <span className="font-medium">{formatCFA(e.montant)}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={regle} onChange={(e) => { setRegle(e.target.checked); if (!e.target.checked) setEcheancesReglees(new Set()); }} className="w-4 h-4 rounded" data-testid="reinscription-regle" />
+                    L&apos;étudiant règle maintenant
+                  </label>
+                </>
+              )}
+
+              {modelesDisponibles.length === 0 && (
+                <div>
+                  <label htmlFor="reinscription-montant" className="block text-xs font-medium text-muted-foreground mb-1.5">Montant versé (facultatif)</label>
+                  <input id="reinscription-montant" type="number" min={0} value={montantLibre} onChange={(e) => setMontantLibre(e.target.value)} className={inputClass} data-testid="reinscription-montant" />
+                </div>
+              )}
+
+              {(grille ? regle : montantSansGrille > 0) && (
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div>
+                    <label htmlFor="reinscription-moyen" className="block text-xs font-medium text-muted-foreground mb-1.5">Mode de paiement *</label>
+                    <select id="reinscription-moyen" value={moyen} onChange={(e) => setMoyen(e.target.value)} className={inputClass} data-testid="reinscription-moyen">
+                      <option value="">Sélectionner</option>
+                      {modesPaiement.map((m) => <option key={m.id} value={m.intitule}>{m.intitule}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="reinscription-reference" className="block text-xs font-medium text-muted-foreground mb-1.5">N° reçu / référence</label>
+                    <input id="reinscription-reference" value={reference} onChange={(e) => setReference(e.target.value)} placeholder="Auto si vide" className={cn(inputClass, "font-mono")} />
+                  </div>
+                </div>
+              )}
+            </>
           )}
 
-          <div>
-            <label htmlFor="reinscription-champ-6" className="block text-xs font-medium text-muted-foreground mb-1.5">Montant versé</label>
-            <input id="reinscription-champ-6" type="number" {...form4.register("montant", { valueAsNumber: true })} className={inputClass} />
-          </div>
-
-          <div className="grid sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="reinscription-champ-7" className="block text-xs font-medium text-muted-foreground mb-1.5">Moyen</label>
-              <select id="reinscription-champ-7" {...form4.register("moyenPaiement")} className={inputClass}>
-                {modesPaiement.map((m) => (
-                  <option key={m.id} value={m.intitule}>{m.intitule}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label htmlFor="reinscription-champ-8" className="block text-xs font-medium text-muted-foreground mb-1.5">Statut</label>
-              <select id="reinscription-champ-8" {...form4.register("statutPaiement")} className={inputClass}>
-                {STATUTS_PAIEMENT.map((s) => (
-                  <option key={s.value} value={s.value}>{s.label}</option>
-                ))}
-              </select>
-            </div>
+          <div className="rounded-xl border border-border bg-muted/30 p-3 text-xs space-y-1" data-testid="reinscription-recap">
+            <div className="flex justify-between"><span>Impayé des années passées</span><span className="font-semibold">{formatCFA(student.soldeDu)}</span></div>
+            <div className="flex justify-between"><span>Frais {anneeActuelle}</span><span className="font-semibold">{formatCFA(facture)}</span></div>
+            <div className="flex justify-between"><span>Réglé maintenant</span><span className="font-semibold text-primary">{formatCFA(encaisse)}</span></div>
+            <div className="flex justify-between"><span>Reste dû après la réinscription</span><span className="font-semibold">{formatCFA(student.soldeDu + facture - encaisse)}</span></div>
           </div>
 
           <div className="flex gap-3 pt-2">
             <button type="button" onClick={() => setCurrentStep(3)} className="flex-1 py-2.5 border border-border rounded-xl text-sm hover:bg-muted">
               Retour
             </button>
-            <button type="submit" className="flex-1 py-2.5 bg-primary text-white rounded-xl text-sm font-medium hover:bg-primary/90">
+            <button type="submit" disabled={moyenManquant || (modelesDisponibles.length > 0 && !modeleFraisId && dejaFactures.length === 0)} className="flex-1 py-2.5 bg-primary text-white rounded-xl text-sm font-medium hover:bg-primary/90 disabled:opacity-40" data-testid="reinscription-vers-confirmation">
               Confirmer
             </button>
           </div>
         </form>
       )}
 
-      {currentStep === 5 && student && step3Data && step4Data && (
+      {currentStep === 5 && student && step3Data && (
         <div className="max-w-lg mx-auto bg-card border border-border rounded-2xl p-6 text-center">
           <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto mb-4">
             <Check size={28} />
@@ -508,10 +570,14 @@ export default function ReinscriptionPage() {
           <p className="text-sm text-muted-foreground mb-4">
             {student.prenom} {student.nom} — {student.matricule}
             <br />
-            Année {anneeActuelle} · Scolarité {formatCFA(step4Data.montant)}
+            {niveauCible?.alias} · {classes.find((c) => c.id === step3Data.classeId)?.nom} · {anneeActuelle}
+            <br />
+            Frais {formatCFA(facture)}, réglé maintenant {formatCFA(encaisse)}
+            {student.soldeDu > 0 && <><br />Impayé conservé : {formatCFA(student.soldeDu)}</>}
           </p>
           <button
             onClick={handleConfirm}
+            data-testid="reinscription-enregistrer"
             className="w-full py-2.5 bg-primary text-white rounded-xl text-sm font-medium hover:bg-primary/90 mb-2"
           >
             Enregistrer et voir le dossier

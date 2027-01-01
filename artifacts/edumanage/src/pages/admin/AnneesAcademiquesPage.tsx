@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "wouter";
 import { Plus, Archive, DoorOpen, Calendar, CheckCircle, X, Lock, CalendarRange, AlertTriangle } from "lucide-react";
 import { PageHeader } from "@/components/admin/PageHeader";
 import { StatusBadge } from "@/components/admin/StatusBadge";
@@ -11,29 +12,12 @@ import {
   cloturerAnnee,
   setDatesAnnee,
   type AnneeAcademiqueRecord,
-  type EtudiantRecord,
-  type DecisionPassageAnnee,
 } from "@/data/studentStore";
-import { getDeliberationAnnuelleForClasse } from "@/data/deliberationAnnuelleStore";
+import { decisionPassageAnnee } from "@/data/passageAnnee";
 import { useAnneesAcademiques, useStudentStore } from "@/hooks/useStudentStore";
 import { cn } from "@/lib/utils";
 import { decalerDUnAn, formatDateCourte, premiereAnneeCivile, validerDatesAnnee } from "@/lib/anneeAcademique";
 import { toast } from "sonner";
-
-/** Décide le sort d'un étudiant lors de l'ouverture d'année à partir de la délibération annuelle
- * de sa classe : "admis"/"admis_avec_dette" (AJAC) montent au niveau suivant, "redouble" reste au
- * même niveau, "exclu" ne reçoit aucune préinscription. Tant que la délibération de sa classe
- * n'est pas clôturée (ou n'existe pas encore), on n'invente rien : l'étudiant attend. */
-function resoudreDecisionAnnuelle(etudiant: EtudiantRecord): DecisionPassageAnnee {
-  if (!etudiant.classeId) return "attendre";
-  const deliberation = getDeliberationAnnuelleForClasse(etudiant.classeId);
-  if (!deliberation || deliberation.statut !== "cloturee") return "attendre";
-  const ligne = deliberation.lignes.find((l) => l.etudiantId === etudiant.id);
-  if (!ligne) return "attendre";
-  if (ligne.decisionFinale === "exclu") return "exclure";
-  if (ligne.decisionFinale === "redouble") return "meme_niveau";
-  return "monter";
-}
 
 /** Dates proposées pour une nouvelle année : celles de l'année datée la plus récente, décalées du
  * nombre d'années qui les sépare (même jour de rentrée). Vide s'il n'existe aucune année datée —
@@ -130,20 +114,26 @@ export default function AnneesAcademiquesPage() {
   const handleOuvrirAnnee = (id: string) => {
     setPromoting(id);
     setTimeout(() => {
-      const { count, nextLabel, classesCreated, enAttente, exclus, optionAChoisir } = ouvrirAnneeSuivante(id, resoudreDecisionAnnuelle);
+      const { count, nextLabel, classesCreated, enAttente, exclus, optionAChoisir, diplomes, dettesASolder } = ouvrirAnneeSuivante(id, decisionPassageAnnee);
       setPromoting(null);
       const details: string[] = [];
       if (classesCreated > 0) details.push(`${classesCreated} classe${classesCreated > 1 ? "s" : ""} créée${classesCreated > 1 ? "s" : ""}`);
-      if (enAttente > 0) details.push(`${enAttente} en attente de délibération (à traiter via Réinscription une fois le jury statué)`);
+      if (diplomes > 0) details.push(`${diplomes} diplômé${diplomes > 1 ? "s" : ""}`);
+      if (enAttente > 0) details.push(`${enAttente} en attente de délibération (relancez l'action une fois le jury clôturé)`);
       if (exclus > 0) details.push(`${exclus} exclu${exclus > 1 ? "s" : ""} (aucune préinscription créée)`);
-      if (optionAChoisir > 0) details.push(`${optionAChoisir} à inscrire dans une option (MO, RH…) via Réinscription`);
+      if (optionAChoisir > 0) details.push(`dont ${optionAChoisir} avec une option à choisir (MO, RH…) à l'inscription définitive`);
+      if (dettesASolder > 0) details.push(`${dettesASolder} admis en dernière année avec une UE en dette (ni diplômé${dettesASolder > 1 ? "s" : ""}, ni préinscrit${dettesASolder > 1 ? "s" : ""})`);
       const suffixe = details.length > 0 ? ` — ${details.join(", ")}` : "";
       setDoneMsg(`Année ${nextLabel} ouverte : ${count} préinscription${count > 1 ? "s" : ""} créée${count > 1 ? "s" : ""}${suffixe}`);
-      setTimeout(() => setDoneMsg(""), 8000);
     }, 800);
   };
 
-  const handleCloture = (id: string, libelle: string) => {
+  const handleCloture = ({ id, libelle, actuelle }: AnneeAcademiqueRecord) => {
+    // Sans année courante, les listes et les inscriptions n'ont plus d'année où travailler.
+    if (actuelle) {
+      toast.error(`${libelle} est l'année courante : définissez d'abord l'année suivante comme courante, puis clôturez.`);
+      return;
+    }
     if (!confirm(`Clôturer définitivement l'année ${libelle} ? Les modifications académiques seront figées.`)) return;
     cloturerAnnee(id);
     toast.success(`Année ${libelle} clôturée`);
@@ -165,13 +155,17 @@ export default function AnneesAcademiquesPage() {
       />
 
       {doneMsg && (
-        <div className="mb-4 p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-sm text-emerald-700 flex items-center gap-2">
-          <CheckCircle size={16} /> {doneMsg}
+        <div className="mb-4 p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-sm text-emerald-700 flex items-start gap-2" role="status" data-testid="annee-ouverture-resultat">
+          <CheckCircle size={16} className="mt-0.5 flex-shrink-0" />
+          <p className="flex-1">
+            {doneMsg}. Confirmez ensuite chaque classe dans <Link href="/admin/inscription/definitive" className="underline font-medium">Inscription définitive</Link>.
+          </p>
+          <button aria-label="Fermer" title="Fermer" onClick={() => setDoneMsg("")}><X size={16} /></button>
         </div>
       )}
 
       <p className="text-xs text-muted-foreground mb-4">
-        Ces actions s&apos;appliquent à toute l&apos;année scolaire d&apos;un coup. « Ouvrir l&apos;année suivante » consulte la délibération annuelle clôturée de chaque classe : admis et admis avec dette (AJAC) montent au niveau suivant, les redoublants restent au même niveau, les exclus ne sont pas préinscrits, et les étudiants sans délibération clôturée attendent (à traiter ensuite via Réinscription, ou en relançant l&apos;action plus tard). Elle crée aussi automatiquement la classe d&apos;entrée (L1/BTS1/M1...) de chaque filière active pour les nouveaux inscrits. Pour clôturer ou faire basculer une classe en particulier, utilisez plutôt Classe &gt; Clôture année / Bascule année.
+        Ces actions s&apos;appliquent à toute l&apos;année scolaire d&apos;un coup. « Ouvrir l&apos;année suivante » consulte la délibération annuelle clôturée de chaque classe : admis et admis avec dette (AJAC) montent au niveau suivant, les admis de dernière année (L3, BTS2, M2) deviennent diplômés, les redoublants restent au même niveau, les exclus ne sont pas préinscrits, et les étudiants sans délibération clôturée attendent (relancez l&apos;action plus tard). Les préinscrits se confirment ensuite par classe dans Scolarité &gt; Inscription &gt; Inscription définitive. Elle crée aussi automatiquement la classe d&apos;entrée (L1/BTS1/M1...) de chaque filière active pour les nouveaux inscrits. Pour clôturer ou faire basculer une classe en particulier, utilisez plutôt Classe &gt; Clôture année / Bascule année.
       </p>
 
       <div className="space-y-4">
@@ -228,6 +222,7 @@ export default function AnneesAcademiquesPage() {
                   {!a.cloturee && (
                     <button
                       onClick={() => handleOuvrirAnnee(a.id)}
+                      data-testid={`annee-ouvrir-suivante-${a.libelle}`}
                       disabled={promoting === a.id}
                       className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 disabled:opacity-50 transition-colors"
                       title="Fait monter les cohortes existantes d'un niveau et crée la classe d'entrée de chaque filière pour les nouveaux inscrits"
@@ -237,7 +232,7 @@ export default function AnneesAcademiquesPage() {
                   )}
                   {!a.cloturee && (
                     <button
-                      onClick={() => handleCloture(a.id, a.libelle)}
+                      onClick={() => handleCloture(a)}
                       className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium border border-border rounded-xl hover:bg-muted transition-colors"
                     >
                       <Lock size={12} /> Clôturer

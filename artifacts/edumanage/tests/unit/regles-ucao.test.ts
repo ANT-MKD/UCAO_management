@@ -159,13 +159,35 @@ describe("règles UCAO — redoublement et passage", () => {
     noterUe(awa.id, ue2.id, 6);
     e.S.addAnneeAcademique("2026-2027", { dateDebut: "2026-11-02", dateFin: "2027-07-30" });
     const classe2 = e.St.upsertClasse({ nom: "L3 REDOUBLANTS", filiereId: e.classe.filiereId, niveauId: e.niveau.id, max: 30, annee: "2026-2027" });
-    e.S.registerReinscription({ etudiantId: awa.id, annee: "2026-2027", filiereId: e.classe.filiereId, classeId: classe2.id, niveau: "L3", statut: "inscrit", soldeDu: 0 });
+    e.S.registerReinscription({ etudiantId: awa.id, annee: "2026-2027", filiereId: e.classe.filiereId, classeId: classe2.id, niveau: "L3", statut: "inscrit" });
     const b = bulletin(awa.id, classe2.id);
     const acquise = b.ues.find((u) => u.id === ue1.id)!;
     expect(acquise.capitalisee?.annee).toBe("2025-2026");
     expect(acquise.creditsObtenus).toBe(ue1.credits);
     expect(acquise.moyenne).toBeCloseTo(14, 9);
     expect(b.ues.find((u) => u.id === ue2.id)!.validee).toBe(false);
+  });
+
+  it("crédits du parcours : la dernière tentative d'un redoublant compte, pas une préinscription", async () => {
+    const { e, noterUe } = await etablissement();
+    const { computeCreditsCumulesParcours } = await import("@/data/bulletinEngine");
+    const awa = e.inscrire("Awa", "SECK");
+    const [ue1, ue2] = e.uesDu("S5");
+    noterUe(awa.id, ue1.id, 14);
+    noterUe(awa.id, ue2.id, 6);
+    const avant = computeCreditsCumulesParcours(awa.id, e.classe.filiereId);
+    expect(avant.creditsObtenus).toBe(ue1.credits);
+
+    // Préinscrite l'an prochain en redoublement : rien ne change tant que ce n'est pas confirmé.
+    const annee = e.S.getAnneesAcademiques().find((a) => a.libelle === "2025-2026")!;
+    e.S.ouvrirAnneeSuivante(annee.id, () => "meme_niveau");
+    expect(computeCreditsCumulesParcours(awa.id, e.classe.filiereId)).toEqual(avant);
+
+    const classe2 = e.St.findClassePedagogique(e.classe.filiereId, "L3", "2026-2027")!;
+    e.S.registerReinscription({ etudiantId: awa.id, annee: "2026-2027", filiereId: e.classe.filiereId, classeId: classe2.id, niveau: "L3", statut: "inscrit" });
+    const apres = computeCreditsCumulesParcours(awa.id, e.classe.filiereId);
+    expect(apres.detail).toMatchObject([{ annee: "2026-2027", niveau: "L3", creditsObtenus: ue1.credits }]);
+    expect(apres.creditsTotal).toBe(avant.creditsTotal);
   });
 
   it("entrée en L3 refusée tant que la L1 n'est pas entièrement validée", async () => {
@@ -175,8 +197,8 @@ describe("règles UCAO — redoublement et passage", () => {
     const classeDe = (alias: string) => e.St.getClasses().find((c) => c.filiereId === e.classe.filiereId && c.niveau === alias)!;
     const niveauDe = (alias: string) => N.getNiveaux().find((n) => n.filiereId === e.classe.filiereId && n.alias === alias)!;
     const awa = e.inscrire("Awa", "SECK");
-    e.S.registerInscriptionCorrection({ etudiantId: awa.id, annee: "2023-2024", filiereId: e.classe.filiereId, classeId: classeDe("L1").id, niveau: "L1", statut: "inscrit", soldeDu: 0 }, "Parcours de test");
-    e.S.registerReinscription({ etudiantId: awa.id, annee: "2024-2025", filiereId: e.classe.filiereId, classeId: classeDe("L2").id, niveau: "L2", statut: "inscrit", soldeDu: 0 });
+    e.S.registerInscriptionCorrection({ etudiantId: awa.id, annee: "2023-2024", filiereId: e.classe.filiereId, classeId: classeDe("L1").id, niveau: "L1", statut: "inscrit" }, "Parcours de test");
+    e.S.registerReinscription({ etudiantId: awa.id, annee: "2024-2025", filiereId: e.classe.filiereId, classeId: classeDe("L2").id, niveau: "L2", statut: "inscrit" });
     const versL3 = checkReinscriptionEligibility(awa.id, niveauDe("L3"));
     expect(versL3.decision).toBe("blocked");
     expect(versL3.reasons.join(" ")).toMatch(/L1 n'est pas entièrement validé/);

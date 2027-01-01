@@ -32,7 +32,7 @@ test.describe("accessibilité et textes", () => {
     await connecter(page, "ADM-TEST", MDP_ADMIN);
     await page.goto(`/admin/students/reinscription?matricule=${d.matricule}`);
     await page.locator("main").getByRole("button", { name: /Rechercher/ }).click();
-    await expect(page.getByTestId("reinscription-decision")).toContainText(/Réinscription : (Autorisée|Sous conditions|Bloquée)/);
+    await expect(page.getByTestId("reinscription-decision")).toContainText(/Réinscription( en \w+)? : (Autorisée|Sous conditions|Bloquée)/);
     await expect(page.getByTestId("reinscription-decision")).not.toContainText(/allowed|conditional|blocked/);
   });
 });

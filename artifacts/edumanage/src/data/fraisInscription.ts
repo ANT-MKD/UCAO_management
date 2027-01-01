@@ -51,6 +51,19 @@ export function fraisDeLaGrille(filiereId: string, niveauAlias: string, annee: s
   return { obligatoires: grille.lignes.filter((l) => l.modalite === "avant_inscription"), echeances };
 }
 
+/** Les mêmes frais sans les rubriques obligatoires écartées. */
+export function fraisSansExclus(frais: FraisDeLaGrille | undefined, exclus?: ReadonlySet<string>): FraisDeLaGrille | undefined {
+  if (!frais || !exclus || exclus.size === 0) return frais;
+  return { ...frais, obligatoires: frais.obligatoires.filter((l) => !exclus.has(l.id)) };
+}
+
+/** Rubriques payées une seule fois dans la scolarité (« Inscription unique ») : elles ne se
+ * refacturent pas à un étudiant qui les a déjà réglées. */
+export function fraisUniquesDejaPayes(frais: FraisDeLaGrille | undefined, inscriptionUniquePayee: boolean): Set<string> {
+  if (!frais || !inscriptionUniquePayee) return new Set();
+  return new Set(frais.obligatoires.filter((l) => /\bunique\b/i.test(l.intitule)).map((l) => l.id));
+}
+
 /** « Scolarité — Échéance 3/8 », avec sa date (jour, mois, année) si demandée : « … (10/01/2027) ».
  * Sans date dans la grille, le libellé n'en invente pas. */
 export function libelleEcheance(e: Pick<EcheanceGrille, "ligne" | "index" | "date" | "dateADefinir">, avecDate = false): string {
@@ -258,6 +271,8 @@ export function appliquerFraisDeLAnnee(options: {
   modeleFraisId: string;
   modeleFraisIntitule: string;
   regleesMaintenant: ReadonlySet<string>;
+  /** Frais obligatoires à ne pas facturer (inscription unique déjà payée, à la réinscription). */
+  obligatoiresExclus?: ReadonlySet<string>;
   dateOperation: string;
   reglement?: ReglementInscription;
   acteurId: string;
@@ -267,7 +282,7 @@ export function appliquerFraisDeLAnnee(options: {
   if (quittancesDeLAnnee(etudiant.id, etudiant.annee).length > 0) {
     throw new Error(`Des quittances existent déjà pour ${etudiant.annee} : rien n'est émis ici, réglez-les à la caisse.`);
   }
-  const frais = fraisDeLaGrille(etudiant.filiereId, etudiant.niveau, etudiant.annee, options.modeleFraisId);
+  const frais = fraisSansExclus(fraisDeLaGrille(etudiant.filiereId, etudiant.niveau, etudiant.annee, options.modeleFraisId), options.obligatoiresExclus);
   if (!frais || (frais.obligatoires.length === 0 && frais.echeances.length === 0)) {
     throw new Error("Aucune grille tarifaire pour ce modèle de frais sur la filière, le niveau et l'année de l'étudiant.");
   }

@@ -192,6 +192,8 @@ test.describe("listes d'étudiants", () => {
     await page.getByTestId("frais-modele").selectOption("mf-seed-2");
     await page.getByTestId("frais-regle").check();
     await page.getByTestId("frais-echeance-l-scolarite#1").check();
+    await expect(page.getByTestId("frais-emettre")).toBeDisabled();
+    await page.getByTestId("frais-mode").selectOption({ label: "Wave" });
     await page.getByTestId("frais-reference").fill("W-001");
     page.once("dialog", (dialog) => dialog.accept());
     await page.getByTestId("frais-emettre").click();

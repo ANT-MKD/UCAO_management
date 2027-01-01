@@ -1,5 +1,5 @@
 import { getUes, getEcs } from "./curriculumStore";
-import { getEffectiveNote, getNoteForEvaluation, getInscriptionsByEtudiant, getNotes } from "./studentStore";
+import { getEffectiveNote, getEtudiantById, getNoteForEvaluation, getInscriptionsByEtudiant, getNotes, type InscriptionRecord } from "./studentStore";
 import { getPoidsForClasseEc, getEvaluationsForClasseEc, resolveRoleEvaluation, getRattrapageEvaluation, type EvaluationRecord } from "./evaluationStore";
 import { getClasseById } from "./structureStore";
 import { ueConcerneClasse } from "./optionNiveauStore";
@@ -350,18 +350,26 @@ export interface CreditsCumulesParcours {
   detail: { annee: string; niveau: string; creditsObtenus: number; creditsTotal: number }[];
 }
 
+/** Inscription qui compte pour chaque niveau du parcours, dans l'ordre des années : la dernière
+ * (redoublement, ou correction dans la même année) l'emporte. Une préinscription pour une année à
+ * venir n'est pas encore une année du parcours. */
+function parcoursParNiveau(etudiantId: string, filiereId: string): InscriptionRecord[] {
+  const anneeFiche = getEtudiantById(etudiantId)?.annee ?? "";
+  const inscriptions = getInscriptionsByEtudiant(etudiantId)
+    .filter((i) => i.filiereId === filiereId && !(i.annee > anneeFiche && (i.statut === "preinscrit" || i.statut === "en_attente")))
+    .sort((a, b) => a.annee.localeCompare(b.annee));
+  const parNiveau = new Map<string, InscriptionRecord>();
+  for (const insc of inscriptions) parNiveau.set(insc.niveau, insc);
+  return [...parNiveau.values()].sort((a, b) => a.annee.localeCompare(b.annee));
+}
+
 /** Crédits cumulés réels d'un étudiant sur tout son parcours dans une filière (une entrée par
  * niveau, dernière inscription retenue en cas de redoublement) — utilisé par le garde-fou
  * d'entrée de niveau (NiveauRecord.creditsRequisEntree, ex. 120 crédits requis pour L3) et par la
  * fiche étudiant. Repose sur le même historique d'inscriptions que computeMoyenneProgramme, mais
  * cumule les crédits obtenus plutôt qu'une moyenne pondérée. */
 export function computeCreditsCumulesParcours(etudiantId: string, filiereId: string): CreditsCumulesParcours {
-  const inscriptions = getInscriptionsByEtudiant(etudiantId).filter((i) => i.filiereId === filiereId);
-  const parNiveau = new Map<string, (typeof inscriptions)[number]>();
-  for (const insc of inscriptions) {
-    parNiveau.set(insc.niveau, insc);
-  }
-  const detail = Array.from(parNiveau.values()).map((insc) => {
+  const detail = parcoursParNiveau(etudiantId, filiereId).map((insc) => {
     const moyAnnuelle = computeMoyenneAnnuelle(etudiantId, insc.classeId, filiereId, insc.niveau);
     return { annee: insc.annee, niveau: insc.niveau, creditsObtenus: moyAnnuelle.creditsObtenus, creditsTotal: moyAnnuelle.creditsTotal };
   });
@@ -386,14 +394,7 @@ export function computeMoyenneProgramme(etudiantId: string, filiereId: string): 
   const config = getConfigForFiliere(filiereId);
   const codeMoyProgramme = resolveCodeMethodeCalcul(config, "moyenneProgramme");
 
-  const inscriptions = getInscriptionsByEtudiant(etudiantId).filter((i) => i.filiereId === filiereId);
-  const parNiveau = new Map<string, (typeof inscriptions)[number]>();
-  for (const insc of inscriptions) {
-    // La dernière inscription (année la plus récente) pour un niveau donné efface les tentatives
-    // précédentes redoublées, en supposant l'ordre naturel d'ajout de l'historique.
-    parNiveau.set(insc.niveau, insc);
-  }
-  const parcours = Array.from(parNiveau.values()).sort((a, b) => a.annee.localeCompare(b.annee));
+  const parcours = parcoursParNiveau(etudiantId, filiereId);
 
   const anneesRetenues = parcours.map((insc) => {
     const moyAnnuelle = computeMoyenneAnnuelle(etudiantId, insc.classeId, filiereId, insc.niveau);
